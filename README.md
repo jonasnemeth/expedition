@@ -1,0 +1,58 @@
+# Expedition
+
+A web browser for Linux that looks and works like the ones on classic Macs. Pages are shown by WebKit.
+
+![Expedition with its start page](docs/start-page.png)
+
+It started as one of the classic apps for [Darwinism](https://github.com/2Epik4u/darwinism) and [Mavernix](https://github.com/Mavernix/mavernix), and wears the design set there: Mountain Lion, Mavericks or Mojave, each with its own toolbar and start page. It runs on other desktops too.
+
+This is an early version. Expect rough edges.
+
+## What it can do
+
+- Tabs, an overview of all tabs, bookmarks with folders, a reading list, history, downloads, private windows
+- A content blocker that uses the filter lists of uBlock Origin, EasyList and EasyPrivacy, with a switch for each website
+- Touchpad scrolling that speeds up with the fingers and glides on
+- Tabs that sleep when they haven't been used for a while
+
+Not yet: browser extensions, and blocking ads inside YouTube videos.
+
+## Installing
+
+On Fedora:
+
+```sh
+sudo dnf install gcc-c++ make cmake qt6-qtbase-devel qt6-qtbase-private-devel
+sudo dnf install webkit2gtk4.1-devel qt6-qtsvg-devel wayland-devel
+./build.sh install
+```
+
+Run `build.sh` without `sudo`: it installs into `~/.local`. Then start Expedition from the app menu, or with `~/.local/bin/darwinism-expedition`. `./build.sh uninstall` takes it out again; bookmarks and history stay.
+
+Other distributions need WebKitGTK for GTK 3 (`webkit2gtk-4.1`), Qt 6.4 or newer with its private headers, and Wayland's client library.
+
+## Good to know
+
+- The content blocker is on from the start. It fetches its lists from `ublockorigin.github.io` every four days. Preferences, Extensions turns it off.
+- On Apple's own graphics chips the processor paints the pages, because Mesa's driver can crash when WebKit paints with it.
+
+These variables help to find out what's wrong:
+
+| Variable | What it does |
+|---|---|
+| `EXPEDITION_COPY=1` | Copies each picture of a page into the window instead of giving it a surface of its own |
+| `EXPEDITION_SCROLL_SPEED=1.5` | Scrolls faster with a touchpad (1 is normal) |
+| `EXPEDITION_KEEP_DUMPS=1` | Lets a crashed page leave a core dump |
+
+The tests: `cmake -B build -DBUILD_EXPEDITION_TESTS=ON && cmake --build build && ctest --test-dir build`
+
+## Credits
+
+- The Aqua library in `aqua/` is from [Darwinism](https://github.com/2Epik4u/darwinism) (commit 1cd8c01), where [TJdownchurch](https://github.com/TJdownchurch) made it together with the classic apps. Here it also finds an app's artwork in the theme.
+- The browser was written with help from Claude.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). The two Wayland protocols in `aqua/protocols/` keep their own licenses.
+
+There are no Apple files in here. Expedition is not affiliated with or endorsed by Apple Inc. Mac and macOS are trademarks of Apple Inc.

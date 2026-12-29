@@ -19,11 +19,26 @@ Not yet: browser extensions, and blocking ads inside YouTube videos.
 
 ## Installing
 
-On Fedora:
+First, what the build needs. On Fedora:
 
 ```sh
 sudo dnf install gcc-c++ make cmake qt6-qtbase-devel qt6-qtbase-private-devel
 sudo dnf install webkit2gtk4.1-devel qt6-qtsvg-devel wayland-devel
+```
+
+On Arch Linux:
+
+```sh
+sudo pacman -S --needed base-devel cmake qt6-base qt6-svg
+sudo pacman -S --needed webkit2gtk-4.1 wayland
+sudo pacman -S --needed gst-plugins-good gst-libav   # for videos
+```
+
+Then, on either:
+
+```sh
+git clone https://github.com/jonasnemeth/expedition
+cd expedition
 ./build.sh install
 ```
 

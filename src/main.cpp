@@ -1,6 +1,9 @@
 #include "Address.h"
 #include "Blocker.h"
 #include "BrowserWindow.h"
+#include "Danger.h"
+#include "FirstBookmarks.h"
+#include "Layout.h"
 #include "Library.h"
 #include "Panels.h"
 #include "Settings.h"
@@ -14,6 +17,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QStandardPaths>
 
 // A first copy hands its arguments to the one that's running, which may have
 // been started in another folder, so files travel with their whole path.
@@ -57,6 +61,11 @@ int main(int argc, char** argv)
     if (!single.claim(QStringLiteral("expedition"), arguments))
         return 0;
 
+    // History, cookies and bookmarks are nobody else's business.
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(data);
+    QFile::setPermissions(data, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+
     WebEngine* engine = WebEngine::create(nullptr);
     QObject::connect(engine, &WebEngine::downloadStarted, &app, [](Download* d) {
         DownloadsPanel::instance()->add(d);
@@ -68,9 +77,15 @@ int main(int argc, char** argv)
         Library::instance().forgetOlderThan(Settings::number("KeepHistoryDays"));
     });
     Library::instance().forgetOlderThan(Settings::number("KeepHistoryDays"));
+    if (Library::instance().isNew())
+    {
+        FirstBookmarks::addMissing();
+        Settings::instance().set("BookmarksBar", Layout::current().startsWithBookmarksBar);
+    }
 
     if (engine->canBlock())
         Blocker::instance().start();
+    Danger::instance().start();
 
     BrowserWindow::loadLastSession();
     auto open = [engine](const QStringList& list) {

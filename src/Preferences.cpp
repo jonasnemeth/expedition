@@ -14,6 +14,7 @@
 #include "StartPage.h"
 #include "WebEngine.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -27,6 +28,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QPushButton>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -433,9 +435,18 @@ QWidget* Preferences::securityPane()
 {
     auto* pane = new QWidget;
     QFormLayout* f = form(pane);
+    f->addRow(tr("Fraudulent sites:"), check("WarnAboutFraud", tr("Warn when visiting a fraudulent website")));
+    f->addRow(tr("Connections:"), check("PreferSecure", tr("Use HTTPS wherever a website offers it")));
     f->addRow(tr("Web content:"), check("JavaScript", tr("Enable JavaScript")));
-    f->addRow(QString(), note(tr("Pages from websites with a wrong or expired certificate are not opened. Each page "
-                                 "runs apart from your files and from other pages.")));
+    f->addRow(tr("Lockdown:"), check("Lockdown", tr("Leave out what attacks often use")));
+    f->addRow(QString(),
+        note(tr("For people who may be targeted. Websites get slower, and games and video calls stop working. "
+                "Takes effect when %1 is opened the next time.")
+                .arg(QApplication::applicationDisplayName())));
+    f->addRow(tr("Sandbox:"),
+        note(m_engine->locksAway()
+                 ? tr("On. Pages can’t reach your files, not even through a flaw in the engine.")
+                 : tr("Off. Install bubblewrap, or allow user namespaces, to keep pages away from your files.")));
     return pane;
 }
 
@@ -532,6 +543,21 @@ QWidget* Preferences::advancedPane()
     for (int s : {9, 10, 11, 12, 14, 18, 24})
         sizes << qMakePair(QString::number(s), QVariant(s));
     f->addRow(tr("Smallest font size:"), choice("SmallestFont", sizes));
+    auto* speed = new QSlider(Qt::Horizontal);
+    speed->setRange(50, 250);
+    speed->setPageStep(25);
+    speed->setTracking(false); // once it's let go, not all along the way
+    speed->setFixedWidth(180);
+    speed->setValue(Settings::number("ScrollSpeed"));
+    connect(speed, &QSlider::valueChanged, pane, [](int percent) { Settings::instance().set("ScrollSpeed", percent); });
+    auto* slow = new QLabel(tr("Slow"));
+    auto* fast = new QLabel(tr("Fast"));
+    auto* row = new QWidget;
+    auto* h = new QHBoxLayout(row);
+    h->setContentsMargins(0, 0, 0, 0);
+    for (QWidget* w : {static_cast<QWidget*>(slow), static_cast<QWidget*>(speed), static_cast<QWidget*>(fast)})
+        h->addWidget(w);
+    f->addRow(tr("Scrolling speed:"), row);
     f->addRow(QString(), check("ShowDevelop", tr("Show Develop menu in menu bar")));
     f->addRow(tr("Engine:"), note(m_engine->name()));
     return pane;

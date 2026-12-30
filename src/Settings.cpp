@@ -36,6 +36,9 @@ static const QHash<QByteArray, QVariant>& defaults()
         {"Autoplay", QStringLiteral("silent")}, // always, silent or never
         {"BlockPopUps", true},
         {"JavaScript", true},
+        {"WarnAboutFraud", true},
+        {"PreferSecure", true}, // https where a website has it
+        {"Lockdown", false},
         // Extensions
         {"BlockContent", true},
         {"BlockTrackers", true},
@@ -45,6 +48,7 @@ static const QHash<QByteArray, QVariant>& defaults()
         {"FullAddress", false},
         {"SmallestFont", 0}, // 0: any size
         {"PageZoom", 100},
+        {"ScrollSpeed", 100}, // in percent
         {"ShowDevelop", false},
         // The View menu
         {"BookmarksBar", true},

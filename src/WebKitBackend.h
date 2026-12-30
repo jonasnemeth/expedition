@@ -1,14 +1,17 @@
 // Pages from WebKit, by way of WebKitGTK. WebKitView puts them on screen.
 #pragma once
 
+#include "Notice.h"
 #include "WebEngine.h"
 
 #include <QElapsedTimer>
 #include <QPointer>
+#include <memory>
 #include <QTimer>
 
 typedef struct _WebKitDownload WebKitDownload;
 typedef struct _WebKitUserContentFilter WebKitUserContentFilter;
+typedef struct _GTlsCertificate GTlsCertificate;
 typedef struct _WebKitUserContentFilterStore WebKitUserContentFilterStore;
 typedef struct _WebKitFindController WebKitFindController;
 typedef struct _WebKitWebContext WebKitWebContext;
@@ -27,6 +30,7 @@ class WebKitBackend : public WebEngine
     WebTab* createTab(bool isPrivate, QObject* parent) override;
     void clearWebsiteData() override;
     bool canBlock() const override { return true; }
+    bool locksAway() const override;
     static bool keepFilters(const QString& folder, const QByteArray& name, const QByteArray& rules);
     const QList<WebKitUserContentFilter*>& filters() const { return m_filters; }
     void applySettings() override;
@@ -91,6 +95,16 @@ class WebKitTab : public WebTab
     void setFullScreen(bool on);
     void open(const QUrl& url, bool behind, bool ownWindow = false);
     void showText(const QString& text);
+    // Pages of the browser's own, and what their buttons do.
+    void warnOfFraud(const QUrl& url);
+    void warnOfCertificate(const QUrl& url, GTlsCertificate* certificate, int problems);
+    void explainFailure(const QUrl& url, const QString& title, const QString& text);
+    void answerNotice(const QUrl& pressed);
+    bool showsNotice() const override { return m_notice; }
+    bool isUnproven() const override;
+    void beginPage() { m_notice = std::exchange(m_noticeNext, false); }
+    // Goes back to plain http if https was only our idea. False if it wasn't.
+    bool fallBack(const QUrl& failed);
     bool mayRestart(); // after a crash: false if it was the second in a row
     // Which filters hold depends on the page that's about to load.
     void applyFilters(bool newPage);
@@ -125,6 +139,13 @@ class WebKitTab : public WebTab
     QUrl m_keptUrl;
     QImage m_keptPicture;
     QElapsedTimer m_crashed;
+    void showNotice(const Notice::Page& page, const QUrl& url);
+    QString m_noticeToken;
+    bool m_noticeNext = false;
+    bool m_notice = false;
+    QUrl m_plain; // what was asked for, while its https address is tried
+    QUrl m_noticeFor;
+    std::shared_ptr<GTlsCertificate> m_refused;
 };
 
 class WebKitDownloadItem : public Download

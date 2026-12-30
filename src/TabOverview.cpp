@@ -13,12 +13,64 @@ using namespace Aqua;
 static constexpr double pageShape = 1.45;
 static constexpr int captionHeight = 24;
 static constexpr int gap = 22;
+static constexpr int zoomMs = 260;
 
 TabOverview::TabOverview(QWidget* parent) : QWidget(parent)
 {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    m_zoom.setDuration(zoomMs);
+    m_zoom.setEasingCurve(QEasingCurve::InOutCubic);
+    connect(&m_zoom, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+    connect(&m_zoom, &QVariantAnimation::finished, this, [this] {
+        const int to = m_zoomed;
+        m_zoomed = -1;
+        if (m_leaving)
+            emit chosen(to);
+        m_leaving = false;
+    });
+}
+
+void TabOverview::zoomOut()
+{
+    m_leaving = false;
+    m_zoomed = m_current;
+    m_zoom.stop();
+    m_zoom.setStartValue(0.0);
+    m_zoom.setEndValue(1.0);
+    m_zoom.start();
+}
+
+void TabOverview::zoomInto(int i)
+{
+    if (m_leaving)
+        return;
+    const double from = m_zoomed == i ? m_zoom.currentValue().toDouble() : 1;
+    m_zoom.stop();
+    m_leaving = true;
+    m_zoomed = i;
+    m_hover = -1;
+    m_zoom.setStartValue(from);
+    m_zoom.setEndValue(0.0);
+    m_zoom.start();
+}
+
+void TabOverview::leave()
+{
+    zoomInto(m_current);
+}
+
+QTransform TabOverview::zoomed() const
+{
+    const QRectF page = cell(m_zoomed).adjusted(0, captionHeight, 0, 0);
+    const double most = width() / page.width();
+    if (most <= 1)
+        return {};
+    const double scale = std::pow(most, 1 - m_zoom.currentValue().toDouble());
+    // Straight from its place to the corner of the view.
+    const QPointF corner = page.topLeft() * ((most - scale) / (most - 1));
+    return QTransform().translate(corner.x(), corner.y()).scale(scale, scale).translate(-page.x(), -page.y());
 }
 
 void TabOverview::setPages(const QList<Page>& pages, int current)
@@ -66,6 +118,8 @@ void TabOverview::paintEvent(QPaintEvent*)
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const bool dark = Theme::dark();
     p.fillRect(rect(), dark ? QColor(40, 40, 42) : QColor(200, 200, 202));
+    if (m_zoomed >= 0 && m_zoomed < m_pages.size())
+        p.setTransform(zoomed(), true);
     p.setFont(Theme::font(11));
     for (int i = 0; i < m_pages.size(); ++i)
     {
@@ -125,21 +179,23 @@ void TabOverview::leaveEvent(QEvent*)
 
 void TabOverview::mousePressEvent(QMouseEvent* e)
 {
+    if (m_zoomed >= 0)
+        return;
     const int i = at(e->position());
     if (i < 0)
-        emit left();
+        leave();
     else if (i == m_pages.size())
         emit newTabClicked();
     else if (e->button() == Qt::MiddleButton || closeRect(i).adjusted(-3, -3, 3, 3).contains(e->position()))
         emit closeClicked(i);
     else
-        emit chosen(i);
+        zoomInto(i);
 }
 
 void TabOverview::keyPressEvent(QKeyEvent* e)
 {
     if (e->key() == Qt::Key_Escape)
-        emit left();
+        leave();
     else
         QWidget::keyPressEvent(e);
 }

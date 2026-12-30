@@ -19,6 +19,9 @@ class AddressField : public QWidget
     explicit AddressField(bool isPrivate, QWidget* parent = nullptr);
 
     void setUrl(const QUrl& url);
+    // The browser's own words are there instead of the website; no lock for them.
+    void setNotice(bool on);
+    void setUnproven(bool on);
     void setIcon(const QIcon& icon);
     void setProgress(bool loading, int percent);
     void edit();
@@ -45,7 +48,9 @@ class AddressField : public QWidget
     void showAddress();
     void suggest(const QString& text);
     QRect buttonRect() const;
-    bool secure() const { return m_url.scheme() == QLatin1String("https"); }
+    bool secure() const { return !m_notice && !m_unproven && m_url.scheme() == QLatin1String("https"); }
+    bool m_notice = false;
+    bool m_unproven = false;
 
     QLineEdit* m_edit;
     QCompleter* m_completer;

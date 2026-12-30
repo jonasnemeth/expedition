@@ -28,4 +28,5 @@ Aqua::Segmented::Glyph overview();
 Aqua::Segmented::Glyph book();
 Aqua::Segmented::Glyph glasses();
 QIcon star();
+QIcon folder();
 } // namespace Artwork

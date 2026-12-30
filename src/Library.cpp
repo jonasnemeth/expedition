@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -69,6 +70,7 @@ Library& Library::instance()
 
 void Library::load()
 {
+    m_new = !QFileInfo::exists(m_folder + QStringLiteral("/bookmarks.json"));
     for (const QJsonValue& v : readArray(m_folder + QStringLiteral("/bookmarks.json")))
     {
         const QJsonObject o = v.toObject();

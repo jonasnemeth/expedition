@@ -231,3 +231,30 @@ QIcon Artwork::star()
     p.drawPolygon(shape);
     return QIcon(pixmap);
 }
+
+QIcon Artwork::folder()
+{
+    // Mojave's sidebar shows folders as grey outlines, earlier ones in blue.
+    if (!Theme::mojave())
+        return QIcon::fromTheme(QStringLiteral("folder"));
+    QPixmap pixmap(32, 32);
+    pixmap.setDevicePixelRatio(2);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath shape(QPointF(1.5, 12.5));
+    shape.lineTo(1.5, 3.5);
+    shape.lineTo(6, 3.5);
+    shape.lineTo(7.5, 5);
+    shape.lineTo(14.5, 5);
+    shape.lineTo(14.5, 12.5);
+    shape.closeSubpath();
+    const QColor ink = Theme::c().secondaryText;
+    QColor fill = ink;
+    fill.setAlpha(50);
+    p.setPen(QPen(ink, 1));
+    p.setBrush(fill);
+    p.drawPath(shape);
+    p.drawLine(QPointF(1.5, 7), QPointF(14.5, 7));
+    return QIcon(pixmap);
+}

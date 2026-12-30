@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <QList>
 #include <QUrl>
+#include <QVariantAnimation>
 #include <QWidget>
 
 class QLabel;
@@ -39,8 +40,9 @@ class BookmarkStrip : public QWidget
     QRect moreRect() const;
     QRect sitesRect() const;
     QRect sidebarRect() const;
-    QList<Bookmark> shown() const;
+    QList<Bookmark> shown() const; // then the folders, without an address
     void showMore();
+    void showFolder(int i);
 
     QList<QRect> m_rects; // of the bookmarks that fit
     int m_hover = -1;
@@ -74,6 +76,7 @@ class TabStrip : public QWidget
 
   protected:
     void paintEvent(QPaintEvent* e) override;
+    void resizeEvent(QResizeEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
@@ -87,8 +90,13 @@ class TabStrip : public QWidget
     {
         QString title;
         QIcon icon;
+        double left = 0; // where it is right now, on its way to tabRect()
+        double width = 0;
     };
     QRect tabRect(int i) const;
+    QRect shownRect(int i) const;
+    void settle();
+    void place(double part);
     QRect closeRect(int i) const;
     QRect plusRect() const;
     int at(const QPoint& p) const;
@@ -99,6 +107,10 @@ class TabStrip : public QWidget
     int m_closePressed = -1;
     bool m_overClose = false;
     bool m_dragging = false;
+    bool m_pulled = false; // it has left its place and follows the pointer
+    int m_grabbedAt = 0;
+    QVariantAnimation m_settling;
+    QList<QPair<double, double>> m_from;
 };
 
 class FindStrip : public QWidget

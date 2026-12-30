@@ -65,6 +65,10 @@ class WebTab : public QObject
     virtual QString title() const = 0;
     virtual QIcon icon() const = 0;
     virtual bool loading() const = 0;
+    // A page of the browser's own is there instead of the website.
+    virtual bool showsNotice() const { return false; }
+    // The website is shown although its certificate was refused.
+    virtual bool isUnproven() const { return false; }
     virtual int progress() const = 0;
     virtual bool isPrivate() const = 0;
     virtual void edit(Edit what) = 0;
@@ -112,6 +116,8 @@ class WebEngine : public QObject
     virtual void clearWebsiteData() = 0;
     // Whether it can keep ads and trackers out (Blocker).
     virtual bool canBlock() const { return false; }
+    // Whether pages are kept apart from the user's files.
+    virtual bool locksAway() const { return true; }
     static int prepareFilters(const QString& folder, const QStringList& lists);
     // Takes over what changed in the preferences, for pages already open as well.
     virtual void applySettings() = 0;

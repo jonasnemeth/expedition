@@ -6,6 +6,7 @@
 #include "AquaWidgets.h"
 #include "Artwork.h"
 #include "Icons.h"
+#include "Layout.h"
 #include "Library.h"
 #include "Prompt.h"
 
@@ -24,12 +25,6 @@ static constexpr int folderRole = Qt::UserRole + 2;
 Sidebar::Sidebar(QWidget* parent) : QWidget(parent)
 {
     setMinimumWidth(160);
-    m_kind = new Segmented(Segmented::SelectOne);
-    m_kind->addSegment(Artwork::book(), 96);
-    m_kind->addSegment(Artwork::glasses(), 96);
-    m_kind->setSegmentToolTip(0, tr("Bookmarks"));
-    m_kind->setSegmentToolTip(1, tr("Reading List"));
-    m_kind->setSelected(0);
     m_tree = new QTreeWidget;
     m_tree->setHeaderHidden(true);
     m_tree->setFrameShape(QFrame::NoFrame);
@@ -44,23 +39,40 @@ Sidebar::Sidebar(QWidget* parent) : QWidget(parent)
     auto* v = new QVBoxLayout(this);
     v->setContentsMargins(0, 8, 1, 0);
     v->setSpacing(8);
-    v->addWidget(m_kind, 0, Qt::AlignHCenter);
     v->addWidget(m_tree, 1);
+    makeTabs();
 
     auto refill = [this] {
         m_stale = true;
         if (isVisible())
             fill();
     };
-    connect(m_kind, &Segmented::clicked, this, refill);
     connect(&Library::instance(), &Library::bookmarksChanged, this, refill);
     connect(&Library::instance(), &Library::readingListChanged, this, refill);
-    connect(&Theme::instance(), &Theme::changed, this, refill);
+    connect(&Theme::instance(), &Theme::changed, this, [this, refill] {
+        makeTabs();
+        refill();
+    });
     connect(m_tree, &QTreeWidget::itemCollapsed, this,
         [this](QTreeWidgetItem* i) { m_closed << i->data(0, folderRole).toString(); });
     connect(m_tree, &QTreeWidget::itemExpanded, this,
         [this](QTreeWidgetItem* i) { m_closed.removeAll(i->data(0, folderRole).toString()); });
     connect(m_tree, &QTreeWidget::customContextMenuRequested, this, &Sidebar::showMenu);
+}
+
+void Sidebar::makeTabs()
+{
+    const int selected = m_kind ? m_kind->selected() : 0;
+    delete m_kind;
+    m_kind = new Segmented(
+        Segmented::SelectOne, Layout::current().blueSidebarTabs ? Segmented::SmallSquare : Segmented::Textured);
+    m_kind->addSegment(Artwork::book(), 96);
+    m_kind->addSegment(Artwork::glasses(), 96);
+    m_kind->setSegmentToolTip(0, tr("Bookmarks"));
+    m_kind->setSegmentToolTip(1, tr("Reading List"));
+    m_kind->setSelected(selected);
+    connect(m_kind, &Segmented::clicked, this, [this] { fill(); });
+    static_cast<QVBoxLayout*>(layout())->insertWidget(0, m_kind, 0, Qt::AlignHCenter);
 }
 
 void Sidebar::showEvent(QShowEvent*)
@@ -87,6 +99,7 @@ void Sidebar::fill()
     m_tree->setFont(Theme::font(12));
     const QSignalBlocker quiet(m_tree);
     m_tree->clear();
+    const QSize row(0, Layout::current().sidebarRow);
     if (m_kind->selected() == 1)
     {
         m_tree->setRootIsDecorated(false);
@@ -94,6 +107,7 @@ void Sidebar::fill()
         for (int i = 0; i < list.size(); ++i)
         {
             auto* item = new QTreeWidgetItem(m_tree, {list[i].title});
+            item->setSizeHint(0, row);
             item->setIcon(0, Icons::small(list[i].url));
             item->setData(0, indexRole, i);
             item->setData(0, urlRole, list[i].url);
@@ -108,13 +122,15 @@ void Sidebar::fill()
     for (const QString& folder : folders)
     {
         auto* top = new QTreeWidgetItem(m_tree, {folder.isEmpty() ? tr("Favorites") : folder});
-        top->setIcon(0, folder.isEmpty() ? Artwork::star() : QIcon::fromTheme(QStringLiteral("folder")));
+        top->setSizeHint(0, row);
+        top->setIcon(0, folder.isEmpty() ? Artwork::star() : Artwork::folder());
         top->setData(0, folderRole, folder);
         for (int i = 0; i < all.size(); ++i)
         {
             if (all[i].folder != folder)
                 continue;
             auto* item = new QTreeWidgetItem(top, {all[i].title});
+            item->setSizeHint(0, row);
             item->setIcon(0, Icons::small(all[i].url));
             item->setData(0, indexRole, i);
             item->setData(0, urlRole, all[i].url);

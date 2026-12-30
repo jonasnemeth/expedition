@@ -6,6 +6,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QUrl>
+#include <QVariantAnimation>
 #include <QWidget>
 
 // Small pictures of the pages visited, kept with the cache.
@@ -44,6 +45,7 @@ class StartPage : public QWidget
         QPolygonF shape; // corners from the top left, clockwise
         bool icon = false;
         bool bookmark = false;
+        QString folder; // stands for all of its bookmarks
     };
     void refill();
     void arrange();
@@ -51,6 +53,9 @@ class StartPage : public QWidget
     void paintWall(QPainter& p);
     void paintSheet(QPainter& p);
     void paintFavorites(QPainter& p);
+    void paintZoom(QPainter& p);
+    void fetchIcons();
+    void paintFolder(QPainter& p, const QRectF& all, const QString& folder);
     QPixmap picture(const Card& card, const QSize& size);
 
     QList<Card> m_cards;
@@ -59,4 +64,6 @@ class StartPage : public QWidget
     int m_hover = -1;
     int m_pressed = -1;
     bool m_stale = true;
+    QVariantAnimation m_zoom; // the page that was clicked grows to fill the view
+    int m_zoomed = -1;
 };

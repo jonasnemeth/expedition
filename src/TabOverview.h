@@ -3,6 +3,8 @@
 
 #include <QList>
 #include <QPixmap>
+#include <QTransform>
+#include <QVariantAnimation>
 #include <QWidget>
 
 class TabOverview : public QWidget
@@ -17,12 +19,14 @@ class TabOverview : public QWidget
     };
     explicit TabOverview(QWidget* parent = nullptr);
     void setPages(const QList<Page>& pages, int current);
+    // From the page in front to all of them, and back into it.
+    void zoomOut();
+    void leave();
 
   signals:
     void chosen(int i);
     void closeClicked(int i);
     void newTabClicked();
-    void left();
 
   protected:
     void paintEvent(QPaintEvent* e) override;
@@ -35,8 +39,13 @@ class TabOverview : public QWidget
     QRectF cell(int i) const; // one more than there are pages: the plus
     QRectF closeRect(int i) const;
     int at(const QPointF& p) const;
+    void zoomInto(int i);
+    QTransform zoomed() const;
 
     QList<Page> m_pages;
     int m_current = 0;
     int m_hover = -1;
+    QVariantAnimation m_zoom; // 0: one page fills the view, 1: all are there
+    int m_zoomed = -1;
+    bool m_leaving = false;
 };

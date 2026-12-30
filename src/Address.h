@@ -23,5 +23,11 @@ QUrl fromInput(const QString& text, const SearchEngine& engine);
 // The whole address without the parts nobody reads; or just the site's name.
 // The host stays in its ASCII form, so look-alike letters can't pose as a site.
 QString display(const QUrl& url);
+// Whether others on the way can read and change what a page sends: no https, and
+// not from this computer.
+bool isOpen(const QUrl& url);
+// Whether it's worth trying https instead: a website on the Internet, no machine
+// on the desk.
+bool couldBeSecure(const QUrl& url);
 QString site(const QUrl& url);
 } // namespace Address

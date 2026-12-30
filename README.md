@@ -12,10 +12,11 @@ This is an early version. Expect rough edges.
 
 - Tabs, an overview of all tabs, bookmarks with folders, a reading list, history, downloads, private windows
 - A content blocker that uses the filter lists of uBlock Origin, EasyList and EasyPrivacy, with a switch for each website
-- Touchpad scrolling that speeds up with the fingers and glides on
+- Warnings before fraudulent websites and bad certificates, HTTPS wherever a website offers it, and a lockdown mode
+- Scrolls as far as Firefox does, with the wheel and the touchpad, or at a speed of your choice
 - Tabs that sleep when they haven't been used for a while
 
-Not yet: browser extensions, and blocking ads inside YouTube videos.
+Not yet: saved passwords, passkeys, browser extensions, and blocking ads inside YouTube videos.
 
 ## Installing
 
@@ -49,6 +50,9 @@ Other distributions need WebKitGTK for GTK 3 (`webkit2gtk-4.1`), Qt 6.4 or newer
 ## Good to know
 
 - The content blocker is on from the start. It fetches its lists from `ublockorigin.github.io` every four days. Preferences, Extensions turns it off.
+- The lists of fraudulent websites come from `malware-filter.gitlab.io` twice a day and are searched on your computer, so nobody learns which pages you visit. They know fewer websites than the service Safari and Chrome ask.
+- Bookmarks on the start page get their pictures from the websites themselves: Expedition asks each one for it, without cookies, at most once a week until it has one.
+- WebKit comes from your distribution, and so do its security fixes. Keep the system up to date.
 - On Apple's own graphics chips the processor paints the pages, because Mesa's driver can crash when WebKit paints with it.
 
 These variables help to find out what's wrong:
@@ -56,7 +60,7 @@ These variables help to find out what's wrong:
 | Variable | What it does |
 |---|---|
 | `EXPEDITION_COPY=1` | Copies each picture of a page into the window instead of giving it a surface of its own |
-| `EXPEDITION_SCROLL_SPEED=1.5` | Scrolls faster with a touchpad (1 is normal) |
+| `EXPEDITION_SCROLL_LOG=1` | Prints when the fingers moved and when pictures were drawn |
 | `EXPEDITION_KEEP_DUMPS=1` | Lets a crashed page leave a core dump |
 
 The tests: `cmake -B build -DBUILD_EXPEDITION_TESTS=ON && cmake --build build && ctest --test-dir build`

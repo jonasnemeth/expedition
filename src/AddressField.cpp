@@ -123,6 +123,18 @@ void AddressField::reset()
     showAddress();
 }
 
+void AddressField::setNotice(bool on)
+{
+    m_notice = on;
+    update();
+}
+
+void AddressField::setUnproven(bool on)
+{
+    m_unproven = on;
+    update();
+}
+
 void AddressField::showAddress()
 {
     if (m_typed)
@@ -130,7 +142,9 @@ void AddressField::showAddress()
     const bool editing = m_edit->hasFocus();
     const QString full = m_url.scheme() == QLatin1String("about") ? QString() : m_url.toDisplayString();
     const bool siteOnly = Layout::current().siteOnly && !Settings::on("FullAddress") && !editing;
-    const QString shown = editing ? full : siteOnly ? Address::site(m_url) : Address::display(m_url);
+    QString shown = editing ? full : siteOnly ? Address::site(m_url) : Address::display(m_url);
+    if (!editing && !m_notice && (m_unproven || Address::isOpen(m_url)))
+        shown = tr("Not Secure — %1").arg(shown);
     if (m_edit->text() != shown)
         m_edit->setText(shown);
     m_edit->setAlignment((siteOnly ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter);

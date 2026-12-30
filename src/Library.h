@@ -30,6 +30,8 @@ class Library : public QObject
     explicit Library(const QString& folder, QObject* parent = nullptr);
     ~Library() override;
     static Library& instance();
+    // Nothing was ever kept in this folder.
+    bool isNew() const { return m_new; }
 
     const QList<Bookmark>& bookmarks() const { return m_bookmarks; }
     bool isBookmarked(const QUrl& url) const;
@@ -76,6 +78,7 @@ class Library : public QObject
     void saveReadingList();
 
     QString m_folder;
+    bool m_new = false;
     QList<Bookmark> m_bookmarks;
     QList<Bookmark> m_readingList;
     QList<Visit> m_history;

@@ -2,6 +2,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -14,6 +15,7 @@
 static constexpr int largestBytes = 512 * 1024;
 static constexpr int largestSide = 1024;
 static constexpr int keptSide = 180;
+static constexpr int askAgainDays = 7;
 
 static QString path(const QUrl& page, bool large)
 {
@@ -54,7 +56,7 @@ bool Icons::wantsLarge(const QUrl& page)
     return page.scheme() == QLatin1String("https") && !file.isEmpty() && !QFileInfo::exists(file);
 }
 
-void Icons::fetchLarge(const QUrl& page, const QUrl& icon)
+void Icons::fetchLarge(const QUrl& page, const QUrl& icon, const std::function<void()>& done)
 {
     if (icon.scheme() != QLatin1String("https") || !wantsLarge(page))
         return;
@@ -69,7 +71,7 @@ void Icons::fetchLarge(const QUrl& page, const QUrl& icon)
         if (got > largestBytes || total > largestBytes)
             reply->abort();
     });
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, page] {
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, page, done] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError)
             return;
@@ -82,7 +84,29 @@ void Icons::fetchLarge(const QUrl& page, const QUrl& icon)
         if (size.width() < 57 || size.width() > largestSide || size.height() > largestSide || size.isEmpty())
             return;
         save(reader.read().scaled(keptSide, keptSide, Qt::KeepAspectRatio, Qt::SmoothTransformation), path(page, true));
+        if (done)
+            done();
     });
+}
+
+void Icons::look(const QUrl& page, const std::function<void()>& done)
+{
+    if (!wantsLarge(page))
+        return;
+    const QString asked = path(page, false).chopped(4) + QStringLiteral(".asked");
+    const QFileInfo last(asked);
+    if (last.exists() && last.lastModified().daysTo(QDateTime::currentDateTime()) < askAgainDays)
+        return;
+    QDir().mkpath(last.absolutePath());
+    QFile mark(asked);
+    if (!mark.open(QIODevice::WriteOnly))
+        return; // it would be asked for again and again
+    mark.close();
+    QUrl icon = page;
+    icon.setPath(QStringLiteral("/apple-touch-icon.png"));
+    icon.setQuery(QString());
+    icon.setFragment(QString());
+    fetchLarge(page, icon, done);
 }
 
 QPixmap Icons::best(const QUrl& page)
@@ -96,7 +120,7 @@ QIcon Icons::small(const QUrl& page)
     const auto it = known().constFind(page.host());
     if (it != known().constEnd())
         return *it;
-    const QPixmap kept(path(page, false));
+    const QPixmap kept = best(page);
     if (!kept.isNull())
         return *known().insert(page.host(), QIcon(kept));
     static const QIcon globe = [] {

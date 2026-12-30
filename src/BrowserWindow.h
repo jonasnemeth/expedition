@@ -15,6 +15,7 @@ class QLabel;
 class QMenu;
 class QStackedWidget;
 class QSpacerItem;
+class Drawer;
 class Sidebar;
 class StartPage;
 class TabOverview;
@@ -56,7 +57,7 @@ class BrowserWindow : public Aqua::Window
     void buildToolbar();
     void arrangeToolbar();
     void placeAddress();
-    void showOverview();
+    void showOverview(bool zoom = true);
     void addToReadingList();
     static void rememberSession();
     void showStart();
@@ -97,6 +98,7 @@ class BrowserWindow : public Aqua::Window
     };
     QList<Closed> m_closed;
     bool m_pageFullScreen = false;
+    bool m_barsWereFull = false; // whether they were last put away for a full screen
     bool m_wasFullScreen = false;
     bool m_menusInWindow = false;
 
@@ -110,6 +112,7 @@ class BrowserWindow : public Aqua::Window
     QSpacerItem* m_before = nullptr; // on both sides of the address field
     QSpacerItem* m_after = nullptr;
     Sidebar* m_sidebar;
+    Drawer* m_drawer = nullptr;
     TabOverview* m_overview;
     Aqua::Segmented* m_downloads;
     AddressField* m_address;

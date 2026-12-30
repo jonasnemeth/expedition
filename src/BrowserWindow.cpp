@@ -8,6 +8,7 @@
 #include "AquaWidgets.h"
 #include "Artwork.h"
 #include "Blocker.h"
+#include "FirstBookmarks.h"
 #include "Icons.h"
 #include "Layout.h"
 #include "Library.h"
@@ -16,6 +17,7 @@
 #include "Prompt.h"
 #include "Settings.h"
 #include "Sidebar.h"
+#include "Slide.h"
 #include "StartPage.h"
 #include "Strips.h"
 #include "TabOverview.h"
@@ -90,7 +92,7 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
     m_bookmarks = new BookmarkStrip;
     m_tabStrip = new TabStrip;
     m_find = new FindStrip;
-    m_find->hide();
+    Slide::bar(m_find, false, m_find->sizeHint().height(), true);
     m_pages = new QStackedWidget;
     m_start = new StartPage;
     m_pages->addWidget(m_start);
@@ -106,7 +108,8 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
     auto* split = new QSplitter;
     split->setHandleWidth(1);
     split->setChildrenCollapsible(false);
-    split->addWidget(m_sidebar);
+    m_drawer = new Drawer(m_sidebar);
+    split->addWidget(m_drawer);
     split->addWidget(beside);
     split->setStretchFactor(1, 1);
     split->setSizes({Settings::number("SidebarWidth"), 1000});
@@ -137,12 +140,11 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
         [this](const QUrl& url, bool newTab) { newTab ? void(openTab(url, true)) : go(url); });
     connect(m_overview, &TabOverview::chosen, this, &BrowserWindow::select);
     connect(m_overview, &TabOverview::newTabClicked, this, [this] { openTab(); });
-    connect(m_overview, &TabOverview::left, this, &BrowserWindow::showCurrent);
     connect(m_overview, &TabOverview::closeClicked, this, [this](int i) {
         const bool last = m_tabs.size() == 1;
         closeTab(i);
         if (!last)
-            showOverview();
+            showOverview(false);
     });
     connect(m_bookmarks, &BookmarkStrip::sitesClicked, this, &BrowserWindow::showStart);
     connect(m_start, &StartPage::opened, this,
@@ -166,7 +168,7 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
             current()->find(text, backwards);
     });
     connect(m_find, &FindStrip::closed, this, [this] {
-        m_find->hide();
+        Slide::bar(m_find, false, m_find->sizeHint().height(), false);
         if (current())
         {
             current()->find(QString(), false);
@@ -216,7 +218,7 @@ void BrowserWindow::buildToolbar()
     m_overviewButton->addSegment(Artwork::overview(), 29);
     m_overviewButton->setSegmentToolTip(0, tr("Show all tabs"));
     connect(m_overviewButton, &Segmented::clicked, this,
-        [this] { m_pages->currentWidget() == m_overview ? showCurrent() : showOverview(); });
+        [this] { m_pages->currentWidget() == m_overview ? m_overview->leave() : showOverview(); });
     m_share = new Segmented(Segmented::Momentary);
     m_share->addSegment(Artwork::share(), 27);
     m_share->setSegmentToolTip(0, tr("Share this page"));
@@ -387,7 +389,7 @@ void BrowserWindow::buildMenus()
     rename();
     view->addSeparator();
     view->addAction(tr("Show All Tabs"), keys("Ctrl+Shift+\\"), this,
-        [this] { m_pages->currentWidget() == m_overview ? showCurrent() : showOverview(); });
+        [this] { m_pages->currentWidget() == m_overview ? m_overview->leave() : showOverview(); });
     view->addSeparator();
     view->addAction(tr("Stop"), keys("Ctrl+."), this, [this] { current()->stop(); });
     view->addAction(tr("Reload Page"), keys("Ctrl+R"), this, [this] { current()->reload(false); });
@@ -456,6 +458,7 @@ void BrowserWindow::buildMenus()
     QMenu* bookmarks = menuBar()->addMenu(tr("Bookmarks"));
     bookmarks->addAction(tr("Add Bookmark…"), keys("Ctrl+D"), this, &BrowserWindow::addBookmark);
     bookmarks->addAction(tr("Add to Reading List"), keys("Ctrl+Shift+D"), this, &BrowserWindow::addToReadingList);
+    bookmarks->addAction(tr("Add the Standard Bookmarks"), this, &FirstBookmarks::addMissing);
     bookmarks->addSeparator();
     connect(&Library::instance(), &Library::bookmarksChanged, bookmarks,
         [this, bookmarks] { showBookmarksMenu(bookmarks); });
@@ -630,7 +633,7 @@ void BrowserWindow::adopt(WebTab* tab, bool behind)
             updateNavigation();
     });
     connect(tab, &WebTab::loadingChanged, this, [this, tab] {
-        if (!tab->loading() && !m_private)
+        if (!tab->loading() && !m_private && !tab->showsNotice())
         {
             Library::instance().addVisit(tab->url(), tab->title());
             Icons::keep(tab->url(), tab->icon());
@@ -766,6 +769,8 @@ void BrowserWindow::back()
 void BrowserWindow::updateNavigation()
 {
     WebTab* tab = current();
+    m_address->setNotice(tab->showsNotice());
+    m_address->setUnproven(tab->isUnproven());
     m_address->setUrl(m_atStart.contains(tab) ? QUrl() : tab->url());
     m_address->setProgress(tab->loading(), tab->progress());
     // From the start page, back is the page it was called up over.
@@ -790,14 +795,18 @@ void BrowserWindow::updateBlocking()
 
 void BrowserWindow::updateBars()
 {
-    m_bookmarks->setVisible(!m_pageFullScreen && Settings::on("BookmarksBar"));
+    // A page that takes the whole screen isn't kept waiting.
+    const bool atOnce = m_pageFullScreen || m_barsWereFull;
+    m_barsWereFull = m_pageFullScreen;
+    Slide::bar(
+        m_bookmarks, !m_pageFullScreen && Settings::on("BookmarksBar"), m_bookmarks->sizeHint().height(), atOnce);
     const bool strip = m_tabs.size() > 1 || Settings::on("AlwaysShowTabs");
-    m_tabStrip->setVisible(!m_pageFullScreen && strip);
+    Slide::bar(m_tabStrip, !m_pageFullScreen && strip, m_tabStrip->sizeHint().height(), atOnce);
     m_corner->setVisible(Layout::current().cornerPlus && !strip);
-    m_sidebar->setVisible(!m_pageFullScreen && Settings::on("Sidebar"));
+    m_drawer->slide(!m_pageFullScreen && Settings::on("Sidebar"), Settings::number("SidebarWidth"), atOnce);
 }
 
-void BrowserWindow::showOverview()
+void BrowserWindow::showOverview(bool zoom)
 {
     QList<TabOverview::Page> pages;
     for (int i = 0; i < m_tabs.size(); ++i)
@@ -811,8 +820,10 @@ void BrowserWindow::showOverview()
                                                             : tab->title(),
             tab->icon(), picture};
     }
-    m_overview->setPages(pages, m_current);
     m_pages->setCurrentWidget(m_overview);
+    m_overview->setPages(pages, m_current);
+    if (zoom)
+        m_overview->zoomOut();
     m_overview->setFocus();
 }
 
@@ -960,7 +971,7 @@ void BrowserWindow::setPageFullScreen(bool on)
     if (on)
     {
         m_wasFullScreen = isFullScreen();
-        m_find->hide();
+        Slide::bar(m_find, false, m_find->sizeHint().height(), true);
         // Without a shell that shows the menus, they sit in the window.
         m_menusInWindow = menuBar()->isVisible();
         menuBar()->hide();

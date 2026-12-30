@@ -65,6 +65,8 @@ class WebKitView : public QWidget
     void typeText(const QString& text);
     void scrollBy(const QPointF& pixels, const QPointF& at, Qt::KeyboardModifiers keys);
     void glide();
+    void stopGliding();
+    void logPictures();
 
     WebKitWebView* m_web;
     GtkWidget* m_window;
@@ -90,4 +92,6 @@ class WebKitView : public QWidget
     qint64 m_glided = 0;
     qint64 m_glideFrom = 0; // when the fingers last moved
     QBasicTimer m_glideTimer;
+    QPointF m_carried; // speed left over from the glide a new swipe ended
+    qint64 m_carriedAt = 0;
 };

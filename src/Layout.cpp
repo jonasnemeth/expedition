@@ -30,6 +30,9 @@ static Layout mojave()
     l.addressShare = 0.41;
     l.progressLine = true;
     l.boldTabs = false;
+    l.sidebarRow = 22;
+    l.blueSidebarTabs = true;
+    l.startsWithBookmarksBar = false;
     l.centredBookmarks = true;
     l.boldBookmarks = false;
     l.start = Layout::Favorites;

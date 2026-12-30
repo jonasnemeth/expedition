@@ -1,5 +1,6 @@
 // Which text is an address and which a search, and what bookmarks and history keep.
 #include "Address.h"
+#include "Danger.h"
 #include "FilterRules.h"
 #include "Library.h"
 
@@ -189,6 +190,37 @@ class TestExpedition : public QObject
         Library l(dir.path());
         QVERIFY(l.bookmarks().isEmpty());
         QVERIFY(QFile::exists(dir.filePath(QStringLiteral("bookmarks.json.damaged"))));
+    }
+    void fraudLists()
+    {
+        const QSet<QString> hosts = Danger::hosts(
+            "# note\n! note\nbad.example\r\n||worse.example^\n\n||Loud.Example^$all\n");
+        QVERIFY(hosts.contains(QStringLiteral("bad.example")));
+        QVERIFY(hosts.contains(QStringLiteral("worse.example")));
+        QVERIFY(!hosts.contains(QString()));
+        QVERIFY(!hosts.contains(QStringLiteral("# note")));
+    }
+    void openAndSecure_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<bool>("open");
+        QTest::addColumn<bool>("secure");
+        QTest::newRow("website") << "http://a.example/" << true << true;
+        QTest::newRow("https") << "https://a.example/" << false << false;
+        QTest::newRow("this computer") << "http://localhost:80/" << false << false;
+        QTest::newRow("this computer's address") << "http://127.0.0.1/" << false << false;
+        QTest::newRow("router") << "http://192.168.1.1/" << true << false;
+        QTest::newRow("name at home") << "http://printer/" << true << false;
+        QTest::newRow("another port") << "http://a.example:8080/" << true << false;
+        QTest::newRow("file") << "file:///tmp/a.html" << false << false;
+    }
+    void openAndSecure()
+    {
+        QFETCH(QString, url);
+        QFETCH(bool, open);
+        QFETCH(bool, secure);
+        QCOMPARE(Address::isOpen(QUrl(url)), open);
+        QCOMPARE(Address::couldBeSecure(QUrl(url)), secure);
     }
 };
 

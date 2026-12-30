@@ -82,6 +82,26 @@ QUrl fromInput(const QString& text, const SearchEngine& engine)
     return QUrl(engine.address.arg(QString::fromLatin1(QUrl::toPercentEncoding(t))));
 }
 
+bool isOpen(const QUrl& url)
+{
+    if (url.scheme() != QLatin1String("http"))
+        return false;
+    const QString host = url.host().toLower();
+    return host != QLatin1String("localhost") && !host.endsWith(QLatin1String(".localhost")) &&
+           !QHostAddress(host).isLoopback();
+}
+
+bool couldBeSecure(const QUrl& url)
+{
+    const QString host = url.host().toLower();
+    static const QStringList local = {QStringLiteral(".local"), QStringLiteral(".lan"), QStringLiteral(".home"),
+        QStringLiteral(".internal"), QStringLiteral(".home.arpa"), QStringLiteral(".fritz.box")};
+    for (const QString& ending : local)
+        if (host.endsWith(ending))
+            return false;
+    return isOpen(url) && url.port() == -1 && host.contains(QLatin1Char('.')) && QHostAddress(host).isNull();
+}
+
 QString site(const QUrl& url)
 {
     if (url.host().isEmpty())

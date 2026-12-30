@@ -46,7 +46,12 @@ struct Layout
 
     bool boldTabs = true;
 
+    // The sidebar.
+    int sidebarRow = 18;
+    bool blueSidebarTabs = false;
+
     // The bookmarks bar.
+    bool startsWithBookmarksBar = true;
     // At its left end: buttons for the sidebar and the start page.
     bool barButtons = false;
     bool centredBookmarks = false;

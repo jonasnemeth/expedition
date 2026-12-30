@@ -40,21 +40,30 @@ add_executable(darwinism-expedition
     src/Artwork.cpp
     src/Blocker.cpp
     src/BrowserWindow.cpp
+    src/Danger.cpp
     src/FilterRules.cpp
+    src/FirstBookmarks.cpp
+    src/FolderMenu.cpp
     src/Icons.cpp
     src/Layout.cpp
     src/Library.cpp
+    src/Notice.cpp
     src/Panels.cpp
     src/Preferences.cpp
     src/Prompt.cpp
     src/Settings.cpp
     src/Sidebar.cpp
+    src/Slide.cpp
     src/StartPage.cpp
     src/Strips.cpp
     src/TabOverview.cpp
     src/WebEngine.cpp)
 target_compile_definitions(darwinism-expedition PRIVATE QT_NO_CAST_FROM_ASCII DARWINISM_APPS_VERSION="${PROJECT_VERSION}")
 target_compile_options(darwinism-expedition PRIVATE -Wall -Wextra)
+# Makes mistakes in here harder to take advantage of.
+set_target_properties(darwinism-expedition PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(darwinism-expedition PRIVATE -fstack-protector-strong $<$<CONFIG:Release>:-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2>)
+target_link_options(darwinism-expedition PRIVATE -pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 target_link_libraries(darwinism-expedition PRIVATE darwinism-aqua Qt6::PrintSupport)
 if(EXPEDITION_WEBKIT)
     target_sources(darwinism-expedition PRIVATE src/DirectSurface.cpp src/WebKitBackend.cpp src/WebKitView.cpp)
@@ -73,7 +82,8 @@ option(BUILD_EXPEDITION_TESTS "Tests of Expedition's address and library code" O
 if(BUILD_EXPEDITION_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
-    add_executable(expedition-tests tests/test-expedition.cpp src/Address.cpp src/FilterRules.cpp src/Library.cpp)
+    add_executable(expedition-tests tests/test-expedition.cpp src/Address.cpp src/Danger.cpp
+        src/FilterRules.cpp src/Library.cpp src/Settings.cpp)
     target_include_directories(expedition-tests PRIVATE src)
     target_link_libraries(expedition-tests PRIVATE Qt6::Gui Qt6::Network Qt6::Test)
     add_test(NAME expedition-tests COMMAND expedition-tests)

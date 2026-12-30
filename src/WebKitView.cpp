@@ -7,6 +7,7 @@
 #include "WebKitView.h"
 
 #include "DirectSurface.h"
+#include "Settings.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -18,6 +19,7 @@
 #include <QTimer>
 #include <QTimerEvent>
 #include <cmath>
+#include <cstdio>
 
 static constexpr char scaleKey[] = "expedition-scale";
 static constexpr char paintingKey[] = "expedition-painting";
@@ -294,6 +296,7 @@ WebKitView::WebKitView(WebKitWebView* web, QWidget* parent) : QWidget(parent), m
         gtk_widget_realize(m_window);
         m_direct = std::make_unique<DirectSurface>(m_window, this);
         gtk_widget_realize(GTK_WIDGET(web));
+        logPictures();
         return;
     }
     g_object_set_data(G_OBJECT(web), scaleKey, GINT_TO_POINTER(1));
@@ -703,18 +706,15 @@ static void passScroll(
     deliver(web, event, false);
 }
 
-// How much further than the fingers the page goes: when they're slow, and more for
-// each pixel per millisecond they're faster.
-static constexpr double leastGain = 1.4;
-static constexpr double gainPerSpeed = 1.1;
-static constexpr double mostGain = 6;
+// Distances as in Firefox: four pixels for each one the fingers move, and three
+// lines, doubled, for each notch of a wheel. The user can have more or less of it.
+static constexpr double touchpadGain = 4;
+static constexpr double notchPixels = 111;
 static constexpr int paceWindowMs = 50;
 
-// For finding out what feels right, without building anew.
 static double gainAsAsked()
 {
-    static const double asked = qEnvironmentVariable("EXPEDITION_SCROLL_SPEED").toDouble();
-    return asked > 0 ? qBound(0.2, asked, 5.0) : 1;
+    return qBound(25, Settings::number("ScrollSpeed"), 400) / 100.0;
 }
 
 QPointF WebKitView::speedOf(QPointF Step::* way) const
@@ -726,9 +726,47 @@ QPointF WebKitView::speedOf(QPointF Step::* way) const
     return m_steps.size() < 2 ? QPointF() : sum / double(qMax<qint64>(1, m_steps.last().when - m_steps.first().when));
 }
 
+// For finding out why scrolling isn't smooth: one line for each event and picture.
+static bool logsScrolling()
+{
+    static const bool on = qEnvironmentVariableIsSet("EXPEDITION_SCROLL_LOG");
+    return on;
+}
+
+static double sinceStart()
+{
+    static const qint64 start = g_get_monotonic_time();
+    return double(g_get_monotonic_time() - start) / 1000;
+}
+
+void WebKitView::logPictures()
+{
+    if (!logsScrolling())
+        return;
+    static double began = 0;
+    GdkFrameClock* clock = gtk_widget_get_frame_clock(m_window);
+    g_signal_connect(
+        clock, "before-paint", G_CALLBACK(+[](GdkFrameClock*, gpointer) { began = sinceStart(); }), nullptr);
+    g_signal_connect(clock, "after-paint", G_CALLBACK(+[](GdkFrameClock*, gpointer) {
+        fprintf(stderr, "F %.1f paint %.1f\n", began, sinceStart() - began);
+    }),
+        nullptr);
+    fprintf(stderr, "scale %d, %s\n", gtk_widget_get_scale_factor(m_window), m_direct ? "own surface" : "copied");
+}
+
+// WebKit moves a page by this much for each notch it's told of: more in a tall window.
+static double webKitNotch(int height)
+{
+    return std::pow(qMax(1, height), 2 / 3.0);
+}
+
 void WebKitView::wheelEvent(QWheelEvent* e)
 {
     e->accept();
+    if (logsScrolling())
+        fprintf(stderr, "E %.1f at %llu phase %d finger %d %d angle %d\n", sinceStart(),
+            (unsigned long long)e->timestamp(), int(e->phase()), e->pixelDelta().x(), e->pixelDelta().y(),
+            e->angleDelta().y());
     if (e->modifiers() & Qt::ControlModifier)
     {
         if (e->angleDelta().y() != 0)
@@ -741,34 +779,31 @@ void WebKitView::wheelEvent(QWheelEvent* e)
         if (e->phase() == Qt::ScrollEnd)
             glide();
         else
-            m_glideTimer.stop(); // fingers put down stop the page
+            stopGliding(); // fingers put down stop the page
         return;
     }
     if (e->phase() == Qt::NoScrollPhase || e->pixelDelta().isNull())
     {
         // A wheel: WebKit takes its notches and smooths them out by itself.
         static constexpr double anglePerNotch = 120;
+        const QPointF turned = QPointF(e->angleDelta()) / anglePerNotch;
         m_glideTimer.stop();
-        passScroll(m_web, GDK_SOURCE_MOUSE, -QPointF(e->angleDelta()) / anglePerNotch, e->position(),
-            modifiers(e->modifiers(), e->buttons()));
+        passScroll(m_web, GDK_SOURCE_MOUSE, -turned * (notchPixels / webKitNotch(height()) * gainAsAsked()),
+            e->position(), modifiers(e->modifiers(), e->buttons()));
         return;
     }
     const qint64 when = e->timestamp() > 0 ? qint64(e->timestamp()) : g_get_monotonic_time() / 1000;
     if (e->phase() == Qt::ScrollBegin || m_glideTimer.isActive())
     {
-        m_glideTimer.stop();
+        stopGliding();
         m_steps.clear();
         m_rest = QPointF();
     }
     const QPointF finger(e->pixelDelta());
-    // As on a Mac, the page goes further than the fingers, the more so the faster
-    // they are. How fast is judged over a few steps, or the page would jitter.
     m_steps << Step{when, finger, {}};
     while (m_steps.size() > 2 && when - m_steps.first().when > paceWindowMs)
         m_steps.removeFirst();
-    const QPointF speed = speedOf(&Step::finger);
-    const QPointF page =
-        finger * qMin(leastGain + std::hypot(speed.x(), speed.y()) * gainPerSpeed, mostGain) * gainAsAsked();
+    const QPointF page = finger * touchpadGain * gainAsAsked();
     m_steps.last().page = page;
     m_rest += page;
     const QPointF whole(std::trunc(m_rest.x()), std::trunc(m_rest.y()));
@@ -790,31 +825,58 @@ void WebKitView::scrollBy(const QPointF& pixels, const QPointF& at, Qt::Keyboard
 }
 
 // Wayland says when the fingers leave the touchpad and nothing more. On a Mac the
-// page glides on from there, by this much less for each millisecond.
+// page glides on from there, by this much less for each millisecond, as in Firefox.
 static constexpr double slowing = 0.998;
 static constexpr double slowest = 0.02;
-static constexpr double fastest = 14;
-static constexpr int pauseMs = 60;
+static constexpr double fastest = 20;
+static constexpr double leastToCarry = 0.3;
+static constexpr int pauseMs = 50;
 static constexpr int glideStepMs = 8;
+
+void WebKitView::stopGliding()
+{
+    // What's left of the speed, for a swipe that follows right away.
+    m_carried = m_glideTimer.isActive() ? m_speed : QPointF();
+    m_carriedAt = g_get_monotonic_time() / 1000;
+    m_glideTimer.stop();
+}
 
 void WebKitView::glide()
 {
     const qint64 now = g_get_monotonic_time() / 1000;
-    if (m_steps.size() < 3 || now - m_glideFrom > pauseMs)
+    const qint64 idle = now - m_glideFrom; // since the fingers last moved
+    if (m_steps.size() < 3 || idle > pauseMs)
     {
         m_steps.clear();
         return; // a touch only, or the fingers had stopped before they left
     }
     // On from the speed the page had last, never faster: fingers slow down before
-    // they leave, and speeding up again then looks like a jolt.
-    m_speed = speedOf(&Step::page);
-    // The last steps alone say too little, though: a lifting finger also twitches.
-    static constexpr double leastShare = 0.6;
-    const Step &before = m_steps.at(m_steps.size() - 2), &last = m_steps.last();
-    const QPointF latest =
-        (before.page + last.page) / double(qMax<qint64>(1, last.when - m_steps.at(m_steps.size() - 3).when));
-    const double share = std::hypot(latest.x(), latest.y()) / qMax(slowest, std::hypot(m_speed.x(), m_speed.y()));
-    m_speed *= qBound(leastShare, share, 1.0);
+    // they leave, and speeding up again then looks like a jolt. So it's the lesser
+    // of the speed over the last steps and that of the very last ones, with the
+    // time since then counted in.
+    const auto lately = [this, idle](qsizetype steps) {
+        const qsizetype first = qMax<qsizetype>(0, m_steps.size() - 1 - steps);
+        QPointF way;
+        for (qsizetype i = first + 1; i < m_steps.size(); ++i)
+            way += m_steps[i].page;
+        return way / double(qMax<qint64>(1, m_steps.last().when - m_steps[first].when + idle));
+    };
+    const auto length = [](const QPointF& p) { return std::hypot(p.x(), p.y()); };
+    m_speed = lately(m_steps.size());
+    if (const QPointF last = lately(2); length(last) < length(m_speed))
+        m_speed = last;
+    // Fingers that rested for a moment have as good as stopped the page.
+    static constexpr double restMs = 16;
+    m_speed *= qBound(0.0, 1 - (double(idle) - restMs) / (pauseMs - restMs), 1.0);
+    // Swipe after swipe adds up, as on a Mac.
+    static constexpr int followsMs = 400;
+    static constexpr double carriedShare = 1;
+    if (length(m_speed) > leastToCarry && now - m_carriedAt < followsMs && QPointF::dotProduct(m_carried, m_speed) > 0)
+        m_speed += m_carried * carriedShare;
+    m_carried = QPointF();
+    if (logsScrolling())
+        fprintf(stderr, "G %.1f speed %.2f, finger %.2f, idle %lld\n", sinceStart(), length(m_speed),
+            length(speedOf(&Step::finger)), (long long)idle);
     m_steps.clear();
     m_speed = QPointF(qBound(-fastest, m_speed.x(), fastest), qBound(-fastest, m_speed.y(), fastest));
     // Going down a page is never quite straight; the lesser direction is let go.
@@ -844,6 +906,8 @@ void WebKitView::timerEvent(QTimerEvent* e)
     const QPointF whole(std::trunc(m_rest.x()), std::trunc(m_rest.y()));
     if (!whole.isNull())
     {
+        if (logsScrolling())
+            fprintf(stderr, "S %.1f %d\n", sinceStart(), int(whole.y()));
         m_rest -= whole;
         scrollBy(whole, m_glideAt, Qt::NoModifier);
     }

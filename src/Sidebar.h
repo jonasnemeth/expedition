@@ -26,10 +26,11 @@ class Sidebar : public QWidget
     bool eventFilter(QObject* o, QEvent* e) override;
 
   private:
+    void makeTabs();
     void fill();
     void showMenu(const QPoint& pos);
 
-    Aqua::Segmented* m_kind;
+    Aqua::Segmented* m_kind = nullptr;
     QTreeWidget* m_tree;
     QStringList m_closed; // folders the user closed
     bool m_stale = true;

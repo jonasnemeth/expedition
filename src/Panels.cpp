@@ -119,8 +119,26 @@ void DownloadsPanel::add(Download* download)
     m_list->insertWidget(0, row);
     m_rows.prepend({download, row});
 
-    connect(open, &QPushButton::clicked, download,
-        [download] { QDesktopServices::openUrl(QUrl::fromLocalFile(download->path())); });
+    connect(open, &QPushButton::clicked, download, [this, download] {
+        const QFileInfo file(download->path());
+        // Opening one of these can start it.
+        static const QStringList programs = {QStringLiteral("desktop"), QStringLiteral("sh"), QStringLiteral("run"),
+            QStringLiteral("bin"), QStringLiteral("appimage"), QStringLiteral("jar"), QStringLiteral("py"),
+            QStringLiteral("rpm"), QStringLiteral("deb"), QStringLiteral("flatpakref"), QStringLiteral("exe"),
+            QStringLiteral("msi"), QStringLiteral("bat")};
+        if (programs.contains(file.suffix().toLower()) || file.isExecutable())
+        {
+            const QString from = Address::site(download->url());
+            const int button = Aqua::alert(this,
+                tr("“%1” is a program downloaded from the Internet. Are you sure you want to open it?")
+                    .arg(file.fileName().toHtmlEscaped()),
+                from.isEmpty() ? QString() : tr("It came from “%1”.").arg(from.toHtmlEscaped()),
+                {tr("Open"), tr("Cancel")}, 1);
+            if (button != 0)
+                return;
+        }
+        QDesktopServices::openUrl(QUrl::fromLocalFile(file.filePath()));
+    });
     connect(action, &QPushButton::clicked, download, [download] {
         if (download->state() == Download::Running)
             download->cancel();

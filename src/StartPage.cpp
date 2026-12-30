@@ -3,6 +3,7 @@
 #include "Address.h"
 #include "AquaPaint.h"
 #include "AquaTheme.h"
+#include "FolderMenu.h"
 #include "Icons.h"
 #include "Layout.h"
 #include "Library.h"
@@ -16,7 +17,9 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 using namespace Aqua;
@@ -25,10 +28,11 @@ static constexpr QSize thumbnailSize(560, 350);
 static constexpr int thumbnailDays = 2;
 static constexpr int columns = 4;
 static constexpr int rows = 3;
+static constexpr int zoomMs = 180;
 static constexpr double cardShape = 1.6; // width to height
-static constexpr int iconSize = 68;
-static constexpr int iconStep = 142;
-static constexpr int iconRow = 113;
+static constexpr int iconSize = 64;
+static constexpr int iconStep = 126;
+static constexpr int iconRow = 99;
 static constexpr int iconsInRow = 6;
 
 // --- Thumbnails -------------------------------------------------------------------
@@ -80,6 +84,17 @@ StartPage::StartPage(QWidget* parent) : QWidget(parent)
 {
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
+    m_zoom.setDuration(zoomMs);
+    m_zoom.setStartValue(0.0);
+    m_zoom.setEndValue(1.0);
+    m_zoom.setEasingCurve(QEasingCurve::InCubic);
+    connect(&m_zoom, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
+    connect(&m_zoom, &QVariantAnimation::finished, this, [this] {
+        const QUrl url = m_cards.value(m_zoomed).url;
+        m_zoomed = -1;
+        if (!url.isEmpty())
+            emit opened(url, false);
+    });
     auto stale = [this] {
         m_stale = true;
         if (isVisible())
@@ -97,6 +112,8 @@ StartPage::StartPage(QWidget* parent) : QWidget(parent)
 void StartPage::refill()
 {
     m_stale = false;
+    m_zoom.stop();
+    m_zoomed = -1;
     m_hover = m_pressed = -1;
     m_cards.clear();
     m_pictures.clear();
@@ -104,11 +121,40 @@ void StartPage::refill()
     if (favorites)
         for (const Bookmark& b : Library::instance().bookmarks())
             if (b.folder.isEmpty())
-                m_cards << Card{b.title, b.url, {}, true, true};
-    for (const Bookmark& b : Library::instance().topSites(
-             favorites ? 2 * columns : columns * rows, Settings::instance().value("HiddenSites").toStringList()))
-        m_cards << Card{b.title.isEmpty() ? Address::site(b.url) : b.title, b.url, {}, favorites, false};
+                m_cards << Card{b.title, b.url, {}, true, true, {}};
+    if (favorites)
+        for (const QString& folder : Library::instance().folders())
+            m_cards << Card{folder, {}, {}, true, true, folder};
+    const QStringList hidden = Settings::instance().value("HiddenSites").toStringList();
+    for (const Bookmark& b : Library::instance().topSites(favorites ? 2 * columns : columns * rows, hidden))
+        m_cards << Card{b.title.isEmpty() ? Address::site(b.url) : b.title, b.url, {}, favorites, false, {}};
+    // Until enough sites were visited, the bookmarks take the places left.
+    if (!favorites)
+        for (const Bookmark& b : Library::instance().bookmarks())
+        {
+            if (m_cards.size() == columns * rows)
+                break;
+            const QString host = b.url.host();
+            const bool there =
+                std::any_of(m_cards.cbegin(), m_cards.cend(), [&host](const Card& c) { return c.url.host() == host; });
+            if (!there && !hidden.contains(host))
+                m_cards << Card{b.title, b.url, {}, false, false, {}};
+        }
     arrange();
+    fetchIcons();
+}
+
+void StartPage::fetchIcons()
+{
+    const QPointer<StartPage> page(this);
+    for (const Card& c : std::as_const(m_cards))
+        if (c.folder.isEmpty())
+            Icons::look(c.url, [page] {
+                if (!page)
+                    return;
+                page->m_pictures.clear();
+                page->update();
+            });
 }
 
 void StartPage::arrange()
@@ -118,14 +164,14 @@ void StartPage::arrange()
     {
         const int perRow = qBound(2, (width() - 20) / iconStep, iconsInRow);
         const int left = (width() - perRow * iconStep) / 2;
-        int y = 14, column = 0;
+        int y = 9, column = 0;
         bool bookmarks = true, first = true;
         for (Card& c : m_cards)
         {
             if (first || bookmarks != c.bookmark)
             {
                 if (!first)
-                    y += (column ? iconRow : 0) + 52;
+                    y += (column ? iconRow : 0) + 30;
                 column = 0;
                 bookmarks = c.bookmark;
                 first = false;
@@ -190,15 +236,9 @@ int StartPage::at(const QPointF& p) const
     return -1;
 }
 
-static QColor tileColor(const QUrl& url)
-{
-    const QByteArray hash = QCryptographicHash::hash(url.host().toUtf8(), QCryptographicHash::Md5);
-    return QColor::fromHsv(uchar(hash[0]) * 359 / 255, 120, 190);
-}
-
 QPixmap StartPage::picture(const Card& card, const QSize& size)
 {
-    const QString key = card.url.toString();
+    const QString key = card.folder.isEmpty() ? card.url.toString() : card.folder;
     const auto known = m_pictures.constFind(key);
     if (known != m_pictures.constEnd())
         return *known;
@@ -210,8 +250,20 @@ QPixmap StartPage::picture(const Card& card, const QSize& size)
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QRectF all(QPointF(0, 0), size);
     const QPixmap page = card.icon ? QPixmap() : Thumbnails::load(card.url);
-    const QPixmap own = card.icon ? Icons::best(card.url) : QPixmap();
-    if (own.width() >= 57)
+    const QPixmap own = card.folder.isEmpty() && page.isNull() ? Icons::best(card.url) : QPixmap();
+    if (!card.folder.isEmpty())
+    {
+        paintFolder(p, all, card.folder);
+    }
+    else if (!card.icon && own.width() >= 57)
+    {
+        // A page not seen yet: its site's picture, in the middle of a blank one.
+        const double side = size.height() * 0.5;
+        const QRectF r(all.center().x() - side / 2, all.center().y() - side / 2, side, side);
+        p.setClipPath(Paint::roundRect(r, side * 0.18));
+        p.drawPixmap(r, own, QRectF(own.rect()));
+    }
+    else if (own.width() >= 57)
     {
         p.drawPixmap(all, own, QRectF(own.rect()));
     }
@@ -234,17 +286,45 @@ QPixmap StartPage::picture(const Card& card, const QSize& size)
     else
     {
         // Its first letter stands in for a site without a picture.
-        QLinearGradient fill(0, 0, 0, size.height());
-        fill.setColorAt(0, tileColor(card.url).lighter(125));
-        fill.setColorAt(1, tileColor(card.url));
-        p.fillRect(all, fill);
-        p.setPen(Qt::white);
-        p.setFont(Theme::font(size.height() * 0.5));
-        p.drawText(all, Qt::AlignCenter, Address::site(card.url).left(1).toUpper());
+        const double side = size.height() * 0.5;
+        const QRectF r(all.center().x() - side / 2, all.center().y() - side / 2, side, side);
+        p.fillPath(Paint::roundRect(r, side * 0.18), QColor(150, 150, 158));
+        p.setPen(QColor(255, 255, 255, 235));
+        p.setFont(Theme::font(side * 0.55));
+        p.drawText(r, Qt::AlignCenter, Address::site(card.url).left(1).toUpper());
     }
     p.end();
     m_pictures.insert(key, out);
     return out;
+}
+
+void StartPage::paintFolder(QPainter& p, const QRectF& all, const QString& folder)
+{
+    static constexpr int across = 3, side = 15, step = 18;
+    p.fillRect(all, Theme::dark() ? QColor(70, 70, 73) : QColor(222, 222, 223));
+    const double first = (all.width() - (across - 1) * step - side) / 2;
+    int i = 0;
+    for (const Bookmark& b : Library::instance().bookmarks())
+    {
+        if (b.folder != folder)
+            continue;
+        const QRectF r(first + i % across * step, first + i / across * step, side, side);
+        const QPixmap own = Icons::best(b.url);
+        if (own.isNull())
+        {
+            p.fillRect(r, QColor(150, 150, 158));
+            p.setPen(QColor(255, 255, 255, 235));
+            p.setFont(Theme::font(9));
+            p.drawText(r, Qt::AlignCenter, Address::site(b.url).left(1).toUpper());
+        }
+        else
+        {
+            p.fillRect(r, Qt::white);
+            p.drawPixmap(r, own, QRectF(own.rect()));
+        }
+        if (++i == across * across)
+            break;
+    }
 }
 
 static QPainterPath outline(const QPolygonF& shape)
@@ -350,19 +430,30 @@ void StartPage::paintFavorites(QPainter& p)
     {
         const QRectF r = m_cards[i].shape.boundingRect();
         const QPainterPath shape = Paint::roundRect(r, 3);
+        for (int s = 3; s > 0; --s)
+            p.fillPath(Paint::roundRect(r.adjusted(-s, -s + 1, s, s + 1), 3 + s), QColor(0, 0, 0, dark ? 24 : 10));
         p.save();
         p.setClipPath(shape);
         p.drawPixmap(r.topLeft(), picture(m_cards[i], r.size().toSize()));
         if (i == m_pressed || i == m_hover)
             p.fillRect(r, QColor(0, 0, 0, i == m_pressed ? 80 : 26));
         p.restore();
-        p.setPen(QColor(0, 0, 0, 40));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(shape);
         p.setPen(dark ? QColor(210, 210, 210) : QColor(80, 80, 80));
-        p.drawText(QRectF(r.center().x() - iconStep / 2.0 + 4, r.bottom() + 6, iconStep - 8, 16), Qt::AlignCenter,
+        p.drawText(QRectF(r.center().x() - iconStep / 2.0 + 4, r.bottom() + 7, iconStep - 8, 16), Qt::AlignCenter,
             p.fontMetrics().elidedText(m_cards[i].title, Qt::ElideRight, iconStep - 8));
     }
+}
+
+void StartPage::paintZoom(QPainter& p)
+{
+    const QRectF from = m_cards[m_zoomed].shape.boundingRect();
+    const QRectF to(0, 0, width(), width() / cardShape);
+    const double part = m_zoom.currentValue().toDouble();
+    const QRectF r(
+        from.topLeft() + (to.topLeft() - from.topLeft()) * part, from.size() + (to.size() - from.size()) * part);
+    const QPixmap page = picture(m_cards[m_zoomed], from.size().toSize());
+    p.fillRect(r.adjusted(0, 0, 0, height() * part), Qt::white);
+    p.drawPixmap(r, page, QRectF(page.rect()));
 }
 
 void StartPage::paintEvent(QPaintEvent*)
@@ -376,6 +467,8 @@ void StartPage::paintEvent(QPaintEvent*)
         paintSheet(p);
     else
         paintFavorites(p);
+    if (m_zoomed >= 0)
+        paintZoom(p);
     if (m_cards.isEmpty())
     {
         p.setFont(Theme::font(13));
@@ -404,7 +497,7 @@ void StartPage::mousePressEvent(QMouseEvent* e)
 {
     if (e->button() == Qt::RightButton)
         return;
-    m_pressed = at(e->position());
+    m_pressed = m_zoomed < 0 ? at(e->position()) : -1;
     update();
 }
 
@@ -413,14 +506,30 @@ void StartPage::mouseReleaseEvent(QMouseEvent* e)
     const int i = m_pressed;
     m_pressed = -1;
     update();
-    if (i >= 0 && i == at(e->position()))
-        emit opened(m_cards[i].url, e->button() == Qt::MiddleButton || (e->modifiers() & Qt::ControlModifier));
+    if (i < 0 || i != at(e->position()))
+        return;
+    if (!m_cards[i].folder.isEmpty())
+    {
+        QMenu menu;
+        FolderMenu::fill(menu, m_cards[i].folder, [this](const QUrl& url, bool newTab) { emit opened(url, newTab); });
+        menu.exec(mapToGlobal(m_cards[i].shape.boundingRect().bottomLeft().toPoint()));
+        return;
+    }
+    const bool newTab = e->button() == Qt::MiddleButton || (e->modifiers() & Qt::ControlModifier);
+    if (!newTab && Layout::current().start != Layout::Favorites)
+    {
+        m_zoomed = i;
+        m_hover = -1;
+        m_zoom.start();
+        return;
+    }
+    emit opened(m_cards[i].url, newTab);
 }
 
 void StartPage::contextMenuEvent(QContextMenuEvent* e)
 {
     const int i = at(e->pos());
-    if (i < 0)
+    if (i < 0 || !m_cards[i].folder.isEmpty())
         return;
     const Card c = m_cards[i];
     QMenu menu;

@@ -46,9 +46,23 @@ struct Layout
 
     bool boldTabs = true;
 
+    // A plus for bookmarks at the field's left end, and the Reader's button at its right.
+    bool joinedField = false;
+    bool engineInField = false; // its hint names the search engine
+    bool alwaysDownloads = false;
+
+    // The toolbar and the bookmarks bar share one gradient, with no line in between.
+    bool seamlessBars = false;
+    // With one tab, its plus is at the bookmarks bar's right end; the tab bar's own
+    // has a button for the overview beside it.
+    bool barTabButtons = false;
+    // All tabs at once: large pages side by side, or small ones in rows.
+    bool pagesInRow = false;
+
     // The sidebar.
     int sidebarRow = 18;
     bool blueSidebarTabs = false;
+    bool greySidebar = false; // white on grey, with named tabs and large pictures
 
     // The bookmarks bar.
     bool startsWithBookmarksBar = true;
@@ -59,6 +73,12 @@ struct Layout
 
     // The start page: a curved wall of pages, pages side by side, or bookmarks' icons.
     StartStyle start = Sheet;
+
+    // The preferences: the panes of Safari 6 and 7, before Search and Websites had theirs.
+    bool classicPanes = false;
+
+    // Pages that couldn't be opened: the compass, and one sentence below it.
+    bool classicErrors = false;
 
     static const Layout& current();
 };

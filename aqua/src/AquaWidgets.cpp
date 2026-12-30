@@ -443,7 +443,7 @@ void Segmented::paintEvent(QPaintEvent *)
             QLinearGradient g(in.topLeft(), in.bottomLeft());
             if (s.on || m_pressed == i) {
                 g.setColorAt(0, QColor(205, 205, 205));
-                g.setColorAt(4 / in.height(), QColor(236, 236, 236));
+                g.setColorAt(qMin(1.0, 4 / in.height()), QColor(236, 236, 236));
                 g.setColorAt(1, QColor(241, 241, 241));
             } else {
                 g.setColorAt(0, QColor(254, 254, 254));

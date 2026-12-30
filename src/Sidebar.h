@@ -6,10 +6,6 @@
 
 class QTreeWidget;
 class QTreeWidgetItem;
-namespace Aqua
-{
-class Segmented;
-}
 
 class Sidebar : public QWidget
 {
@@ -19,6 +15,7 @@ class Sidebar : public QWidget
 
   signals:
     void opened(const QUrl& url, bool newTab);
+    void addClicked(bool toReadingList);
 
   protected:
     void paintEvent(QPaintEvent* e) override;
@@ -30,7 +27,9 @@ class Sidebar : public QWidget
     void fill();
     void showMenu(const QPoint& pos);
 
-    Aqua::Segmented* m_kind = nullptr;
+    QWidget* m_tabs = nullptr;
+    QWidget* m_foot;
+    int m_list = 0; // 0: bookmarks, 1: the reading list
     QTreeWidget* m_tree;
     QStringList m_closed; // folders the user closed
     bool m_stale = true;

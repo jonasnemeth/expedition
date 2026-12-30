@@ -11,6 +11,8 @@
 #include "Danger.h"
 #include "DirectSurface.h"
 #include "Prompt.h"
+#include "Layout.h"
+#include "Reader.h"
 #include "Settings.h"
 #include "WebKitView.h"
 
@@ -114,6 +116,33 @@ static gboolean onFailure(WebKitWebView*, WebKitLoadEvent, const gchar* uri, GEr
     {
         reason = WebKitTab::tr("The page “%1” can’t be opened. The error is: “%2”")
                      .arg(url.toDisplayString(), text(error->message));
+    }
+    if (Layout::current().classicErrors)
+    {
+        // As Safari 7 puts it.
+        const QString app = QApplication::applicationDisplayName();
+        const bool lost = error->domain == G_RESOLVER_ERROR;
+        const QString address = url.toDisplayString();
+        if (lost)
+        {
+            title = WebKitTab::tr("%1 can’t find the server").arg(app);
+            reason = WebKitTab::tr("%1 can’t open the page “%2” because %1 can’t find the server “%3”.")
+                         .arg(app, address, site);
+        }
+        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
+                 g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE))
+        {
+            title = WebKitTab::tr("%1 can’t connect to the server").arg(app);
+            reason = WebKitTab::tr("%1 can’t open the page “%2” because %1 can’t connect to the server “%3”.")
+                         .arg(app, address, site);
+        }
+        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
+        {
+            title = WebKitTab::tr("%1 can’t open the page").arg(app);
+            reason = WebKitTab::tr("%1 can’t open the page “%2” because the server where this page is located isn’t "
+                                   "responding.")
+                         .arg(app, address);
+        }
     }
     tabOf(data)->explainFailure(url, title, reason);
     return TRUE;
@@ -1319,6 +1348,50 @@ void WebKitTab::findLargeIcon(const std::function<void(const QUrl&)>& then)
         g_free(address);
         g_object_unref(value);
     }, new Then(then));
+}
+
+// Runs a script of the Reader's in the page; THEN gets its answer as text.
+static void ask(WebKitWebView* web, const QByteArray& script, const std::function<void(const QString&)>& then)
+{
+    using Then = std::function<void(const QString&)>;
+    webkit_web_view_evaluate_javascript(web, script.constData(), script.size(), Reader::world, nullptr, nullptr,
+        +[](GObject* web, GAsyncResult* result, gpointer data) {
+        const std::unique_ptr<Then> then(static_cast<Then*>(data));
+        JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(web), result, nullptr);
+        if (!value)
+            return;
+        gchar* answer = jsc_value_to_string(value);
+        (*then)(text(answer));
+        g_free(answer);
+        g_object_unref(value);
+    }, new Then(then));
+}
+
+void WebKitTab::findArticle(const std::function<void(bool any)>& then)
+{
+    ask(m_web, Reader::findsScript(), [then, tab = QPointer<WebKitTab>(this)](const QString& answer) {
+        if (tab)
+            then(answer == QLatin1String("true"));
+    });
+}
+
+void WebKitTab::setReader(bool on)
+{
+    if (!on)
+    {
+        if (m_reader)
+            load(url());
+        return;
+    }
+    ask(m_web, Reader::takeScript(), [tab = QPointer<WebKitTab>(this), asked = url()](const QString& article) {
+        const QString page = tab && tab->url() == asked ? Reader::html(article) : QString();
+        if (page.isEmpty())
+            return;
+        tab->m_readerNext = true;
+        const QByteArray address = asked.toString(QUrl::FullyEncoded).toUtf8();
+        webkit_web_view_load_alternate_html(
+            tab->m_web, page.toUtf8().constData(), address.constData(), address.constData());
+    });
 }
 
 void WebKitTab::open(const QUrl& url, bool behind, bool ownWindow)

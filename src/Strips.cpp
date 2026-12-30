@@ -7,6 +7,7 @@
 #include "FolderMenu.h"
 #include "Layout.h"
 #include "Library.h"
+#include "Pictures.h"
 #include "Prompt.h"
 #include "Settings.h"
 #include "Slide.h"
@@ -27,6 +28,7 @@ using namespace Aqua;
 
 static constexpr int stripHeight = 24;
 static constexpr int longestBookmark = 160;
+static constexpr int moreWidth = 26;
 static constexpr int settleMs = 220;
 static constexpr int bookmarkPadding = 9;
 static constexpr int folderArrow = 10; // the room for it
@@ -47,6 +49,34 @@ static QColor inkColor(const QWidget* w)
     return Theme::isActive(w) ? Theme::c().titleText : Theme::c().titleTextInactive;
 }
 
+// An icon on a bar, with the light edge below it that letters have as well.
+static void paintIcon(QPainter& p, const Segmented::Glyph& icon, const QRectF& r, const QColor& ink)
+{
+    if (!Theme::mojave())
+        icon(p, r.translated(0, 1), Theme::c().titleShadow);
+    icon(p, r, ink);
+}
+
+double Bars::share(const QWidget* w)
+{
+    // How much of the bars' whole height the bookmarks bar takes.
+    static constexpr double toolbars = 49;
+    return w && w->isVisible() ? stripHeight / (toolbars + stripHeight) : 0;
+}
+
+void Bars::paint(QPainter& p, const QRectF& r, const QWidget* w, double from, double to)
+{
+    const Colors& c = Theme::c();
+    const bool active = Theme::isActive(w);
+    const QColor top = active ? c.barTop : c.barTopInactive, bottom = active ? c.barBottom : c.barBottomInactive;
+    const auto mixed = [&](double part) {
+        return QColor::fromRgbF(float(top.redF() + (bottom.redF() - top.redF()) * part),
+            float(top.greenF() + (bottom.greenF() - top.greenF()) * part),
+            float(top.blueF() + (bottom.blueF() - top.blueF()) * part));
+    };
+    Paint::vgradient(p, r, mixed(from), mixed(to));
+}
+
 BookmarkStrip::BookmarkStrip(QWidget* parent) : QWidget(parent)
 {
     setFixedHeight(stripHeight);
@@ -58,7 +88,21 @@ BookmarkStrip::BookmarkStrip(QWidget* parent) : QWidget(parent)
 
 QRect BookmarkStrip::moreRect() const
 {
-    return QRect(width() - 26, 0, 26, stripHeight);
+    return QRect(width() - moreWidth - tabPlusRect().width(), 0, moreWidth, stripHeight);
+}
+
+QRect BookmarkStrip::tabPlusRect() const
+{
+    const int w = m_single && Layout::current().barTabButtons ? 32 : 0;
+    return QRect(width() - w, 1, w, 21);
+}
+
+void BookmarkStrip::setSingleTab(bool single)
+{
+    if (single == m_single)
+        return;
+    m_single = single;
+    arrange();
 }
 
 void BookmarkStrip::arrange()
@@ -73,13 +117,13 @@ void BookmarkStrip::arrange()
     const Layout& layout = Layout::current();
     const QFontMetrics fm(Theme::font(11, layout.boldBookmarks));
     const QList<Bookmark> all = shown();
-    const int start = layout.barButtons ? sitesRect().right() + 6 : 8;
+    const int start = layout.barButtons ? sitesRect().right() + 2 : 8;
     int x = start;
     for (int i = 0; i < all.size(); ++i)
     {
         const int w = qMin(longestBookmark, fm.horizontalAdvance(all[i].title)) + 2 * bookmarkPadding +
                       (all[i].folder.isEmpty() ? 0 : folderArrow);
-        const int room = i + 1 < all.size() ? moreRect().left() : width() - 8;
+        const int room = i + 1 < all.size() ? moreRect().left() : width() - 8 - tabPlusRect().width();
         if (x + w > room)
             break;
         m_rects << QRect(x, 3, w, 17);
@@ -97,7 +141,7 @@ QRect BookmarkStrip::sidebarRect() const
 }
 QRect BookmarkStrip::sitesRect() const
 {
-    return QRect(34, 2, 26, 19);
+    return QRect(36, 2, 26, 19);
 }
 
 QList<Bookmark> BookmarkStrip::shown() const
@@ -128,13 +172,37 @@ void BookmarkStrip::paintEvent(QPaintEvent*)
     QPainter p(this);
     p.translate(0, height() - stripHeight); // while it slides
     const Colors& c = Theme::c();
-    p.fillRect(rect(), barColor(this));
-    p.fillRect(QRect(0, stripHeight - 1, width(), 1), lineColor(this));
+    if (Layout::current().seamlessBars)
+        Bars::paint(p, rect(), this, 1 - Bars::share(this), 1);
+    else
+        p.fillRect(rect(), barColor(this));
+    if (m_single || !Layout::current().seamlessBars)
+        p.fillRect(QRect(0, stripHeight - 1, width(), 1), lineColor(this));
     p.setRenderHint(QPainter::Antialiasing, true);
+    if (const QRect plus = tabPlusRect(); !plus.isEmpty())
+    {
+        const QString picture = (Theme::isActive(this) ? QStringLiteral("AW ") : QStringLiteral("IW ")) +
+                                QStringLiteral("SingleTabAddButton") +
+                                (m_down == PlusButton ? QStringLiteral("Pressed") : QString());
+        if (c.dark || !Pictures::draw(p, picture, plus))
+            paintIcon(p, Artwork::tabPlus(), plus, m_down == PlusButton ? inkColor(this).darker(180) : inkColor(this));
+    }
     if (Layout::current().barButtons)
     {
-        Artwork::book()(p, sidebarRect(), m_down == 1 ? inkColor(this).darker(180) : inkColor(this));
-        Artwork::sites()(p, sitesRect(), m_down == 2 ? inkColor(this).darker(180) : inkColor(this));
+        for (const Button b : {SidebarButton, SitesButton})
+        {
+            const QRect r = b == SidebarButton ? sidebarRect() : sitesRect();
+            const bool lit = b == m_over || b == m_down;
+            if (lit)
+            {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(0, 0, 0, b == m_down ? 130 : 80));
+                p.drawPath(Paint::capsule(QRectF(r).adjusted(0, 1, 0, -1)));
+            }
+            const QColor ink = lit ? QColor(Qt::white) : inkColor(this);
+            const Segmented::Glyph icon = b == SidebarButton ? Artwork::book() : Artwork::sites();
+            lit ? icon(p, r, ink) : paintIcon(p, icon, r, ink);
+        }
         p.setRenderHint(QPainter::Antialiasing, true);
     }
     const QFont font = Theme::font(11, Layout::current().boldBookmarks);
@@ -171,12 +239,18 @@ void BookmarkStrip::paintEvent(QPaintEvent*)
             p, moreRect().adjusted(0, 0, 0, -2), Qt::AlignCenter, QStringLiteral("»"), inkColor(this), c.titleShadow);
 }
 
+BookmarkStrip::Button BookmarkStrip::buttonAt(const QPoint& p) const
+{
+    const bool buttons = Layout::current().barButtons;
+    return tabPlusRect().contains(p)              ? PlusButton
+           : buttons && sidebarRect().contains(p) ? SidebarButton
+           : buttons && sitesRect().contains(p)   ? SitesButton
+                                                  : NoButton;
+}
+
 void BookmarkStrip::mousePressEvent(QMouseEvent* e)
 {
-    m_down = e->button() != Qt::LeftButton || !Layout::current().barButtons ? 0
-             : sidebarRect().contains(e->pos())                             ? 1
-             : sitesRect().contains(e->pos())                               ? 2
-                                                                            : 0;
+    m_down = e->button() == Qt::LeftButton ? buttonAt(e->pos()) : NoButton;
     if (m_down)
     {
         update();
@@ -212,9 +286,11 @@ void BookmarkStrip::mouseMoveEvent(QMouseEvent* e)
         }
         return;
     }
-    if (over != m_hover)
+    const Button button = buttonAt(e->pos());
+    if (over != m_hover || button != m_over)
     {
         m_hover = over;
+        m_over = button;
         update();
     }
 }
@@ -223,13 +299,17 @@ void BookmarkStrip::mouseReleaseEvent(QMouseEvent* e)
 {
     if (m_down)
     {
-        const int which = m_down;
-        m_down = 0;
+        const Button which = m_down;
+        m_down = NoButton;
         update();
-        if (which == 1 && sidebarRect().contains(e->pos()))
+        if (buttonAt(e->pos()) != which)
+            return;
+        if (which == SidebarButton)
             emit sidebarClicked();
-        else if (which == 2 && sitesRect().contains(e->pos()))
+        else if (which == SitesButton)
             emit sitesClicked();
+        else
+            emit newTabClicked();
         return;
     }
     const int i = m_pressed;
@@ -243,6 +323,7 @@ void BookmarkStrip::mouseReleaseEvent(QMouseEvent* e)
 void BookmarkStrip::leaveEvent(QEvent*)
 {
     m_hover = -1;
+    m_over = NoButton;
     update();
 }
 
@@ -301,6 +382,12 @@ bool BookmarkStrip::event(QEvent* e)
         const int i = at(help->pos());
         if (i >= 0 && i < m_items.size())
             QToolTip::showText(help->globalPos(), shown()[i].url.toDisplayString().toHtmlEscaped(), this);
+        else if (const Button b = buttonAt(help->pos()); b != NoButton)
+            QToolTip::showText(help->globalPos(),
+                b == SidebarButton ? tr("Show or hide the sidebar")
+                : b == SitesButton ? tr("Show Top Sites")
+                                   : tr("Open a new tab"),
+                this);
         else
             QToolTip::hideText();
         return true;
@@ -319,7 +406,13 @@ TabStrip::TabStrip(QWidget* parent) : QWidget(parent)
     m_settling.setEndValue(1.0);
     m_settling.setEasingCurve(QEasingCurve::InOutQuad);
     connect(&m_settling, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) { place(v.toDouble()); });
-    connect(&Theme::instance(), &Theme::changed, this, qOverload<>(&QWidget::update));
+    connect(&Theme::instance(), &Theme::changed, this, [this] {
+        // The buttons beside them may be wider or gone.
+        m_settling.stop();
+        m_from.clear();
+        bringIntoSight();
+        place(1);
+    });
     connect(&Settings::instance(), &Settings::changed, this, qOverload<>(&QWidget::update));
 }
 
@@ -329,6 +422,7 @@ void TabStrip::insertTab(int i, const QString& title)
     m_tabs.insert(i, {title, {}, left, 0});
     if (m_current >= i)
         ++m_current;
+    bringIntoSight();
     settle();
 }
 
@@ -339,6 +433,7 @@ void TabStrip::removeTab(int i)
         --m_current;
     m_hover = m_closePressed = -1;
     m_dragging = m_pulled = false;
+    bringIntoSight();
     settle();
 }
 
@@ -382,6 +477,7 @@ void TabStrip::resizeEvent(QResizeEvent* e)
         return;
     m_settling.stop();
     m_from.clear();
+    bringIntoSight();
     place(1);
 }
 
@@ -395,21 +491,70 @@ void TabStrip::setTab(int i, const QString& title, const QIcon& icon)
 void TabStrip::setCurrent(int i)
 {
     m_current = i;
+    const int first = m_first;
+    bringIntoSight();
+    if (m_first != first)
+        settle();
     update();
+}
+
+int TabStrip::fitting() const
+{
+    static constexpr int narrowest = 110;
+    const int n = int(m_tabs.size());
+    const int room = plusRect().left();
+    return n * narrowest <= room ? n : qBound(1, (room - moreWidth) / narrowest, qMax(1, n));
+}
+
+QRect TabStrip::moreRect() const
+{
+    const int w = fitting() < m_tabs.size() ? moreWidth : 0;
+    return QRect(plusRect().left() - w, 0, w, stripHeight);
+}
+
+void TabStrip::bringIntoSight()
+{
+    const int shown = fitting();
+    if (m_current >= 0)
+        m_first = qBound(m_current - shown + 1, m_first, m_current);
+    m_first = qBound(0, m_first, qMax(0, int(m_tabs.size()) - shown));
+}
+
+void TabStrip::showMore()
+{
+    QMenu menu;
+    const int shown = fitting();
+    for (int i = 0; i < m_tabs.size(); ++i)
+        if (i < m_first || i >= m_first + shown)
+            menu.addAction(m_tabs[i].icon,
+                fontMetrics()
+                    .elidedText(m_tabs[i].title, Qt::ElideRight, longestBookmark * 2)
+                    .replace(QLatin1Char('&'), QStringLiteral("&&")),
+                this, [this, i] { emit chosen(i); });
+    menu.exec(mapToGlobal(moreRect().bottomLeft()));
+}
+
+QRect TabStrip::overviewRect() const
+{
+    const int w = Layout::current().barTabButtons ? 36 : 0;
+    return QRect(width() - w, 0, w, stripHeight);
 }
 
 QRect TabStrip::plusRect() const
 {
-    return QRect(width() - 26, 0, 26, stripHeight);
+    const int w = Layout::current().barTabButtons ? 36 : 26;
+    return QRect(overviewRect().left() - w, 0, w, stripHeight);
 }
 
 QRect TabStrip::tabRect(int i) const
 {
     // Tabs share the whole width; the edges are rounded so no gap opens between them.
-    const int room = plusRect().left();
-    const int n = qMax(1, int(m_tabs.size()));
-    const int left = room * i / n;
-    return QRect(left, 0, room * (i + 1) / n - left, stripHeight);
+    const int room = moreRect().left();
+    const int n = qMax(1, fitting());
+    const int k = qBound(0, i - m_first, n);
+    const int left = room * k / n;
+    const int right = i < m_first ? left : room * qMin(k + 1, n) / n;
+    return QRect(left, 0, right - left, stripHeight);
 }
 
 QRect TabStrip::closeRect(int i) const
@@ -426,6 +571,46 @@ int TabStrip::at(const QPoint& p) const
     return -1;
 }
 
+// Safari's pictures of a tab's ends reach past its edge, over its neighbour.
+static constexpr double endWidth = 11;
+static constexpr double beyond = 7;
+
+// There's one edge between two tabs, which turns away from the tab in front. The
+// plus and the overview's button count as tabs.
+void TabStrip::paintEdges(QPainter& p, const QString& window)
+{
+    const QString kind = window + QStringLiteral("InactiveTab");
+    const auto edge = [&](int right, double x) { // RIGHT is the tab beside it
+        if (right == m_current || right - 1 == m_current)
+            return; // these belong to the one in front
+        if (right < m_current)
+            Pictures::draw(p, kind + QStringLiteral("LeftCap"), QRectF(x - beyond, 0, endWidth, stripHeight));
+        else
+            Pictures::draw(
+                p, kind + QStringLiteral("RightCap"), QRectF(x + beyond - endWidth, 0, endWidth, stripHeight));
+    };
+    const int end = m_first + fitting();
+    for (int i = m_first + 1; i < end; ++i)
+        edge(i, shownRect(i).left());
+    int after = end;
+    for (const QRect& r : {moreRect(), plusRect(), overviewRect()})
+        if (!r.isEmpty())
+            edge(after++, r.left());
+}
+
+bool TabStrip::paintFront(QPainter& p, const QRect& r, const QString& window)
+{
+    // At the window's edge there's no neighbour to reach over; a single tab just ends.
+    const double left = m_tabs.size() == 1 ? endWidth : qMin(beyond, double(r.left()));
+    const QRectF whole = QRectF(r).adjusted(-left, 0, beyond, 0);
+    const QString pulled = QStringLiteral("AW Pulled ActiveTab");
+    const QString kind = window + QStringLiteral("ActiveTab");
+    return (m_pulled && Pictures::frame(p, pulled + QStringLiteral("LeftCap"), pulled + QStringLiteral("CenterFill"),
+                            pulled + QStringLiteral("RightCap"), whole)) ||
+           Pictures::frame(p, kind + QStringLiteral("LeftCap"), kind + QStringLiteral("Fill"),
+               kind + QStringLiteral("RightCap"), whole);
+}
+
 void TabStrip::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
@@ -435,6 +620,11 @@ void TabStrip::paintEvent(QPaintEvent*)
     const QColor line = lineColor(this);
     const QColor behind = bar.darker(c.dark ? 130 : 112);
     p.fillRect(rect(), behind);
+    const QString window = Theme::isActive(this) ? QStringLiteral("AW ") : QStringLiteral("IW ");
+    const bool pictures =
+        Pictures::tile(p, window + QStringLiteral("InactiveTabBG"), QRectF(0, 0, width(), stripHeight));
+    if (pictures)
+        paintEdges(p, window);
     const QFont font = Theme::font(11, Layout::current().boldTabs);
     p.setFont(font);
     const QFontMetrics fm(font);
@@ -443,15 +633,22 @@ void TabStrip::paintEvent(QPaintEvent*)
         // The one in front may be dragged over the others, so it comes last.
         const int i = m_current < 0 || k < m_current ? k : k + 1 < m_tabs.size() ? k + 1 : m_current;
         const QRect r = shownRect(i);
+        if (r.width() < 2)
+            continue;
         const bool current = i == m_current;
-        if (current)
+        const QString kind = window + (current ? QStringLiteral("ActiveTab") : QStringLiteral("InactiveTab"));
+        const bool drawn = pictures && (!current || paintFront(p, r, window));
+        if (!drawn && current)
             p.fillRect(r, bar);
-        else if (i == m_hover)
+        else if (!drawn && i == m_hover)
             p.fillRect(r, behind.darker(106));
-        if (!current)
+        if (!pictures && !current && Layout::current().seamlessBars)
+            p.fillRect(QRect(r.left(), 0, r.width(), 1), line);
+        if (!pictures && !current)
             Paint::vgradient(p, QRectF(r.left(), 0, r.width(), 4), QColor(0, 0, 0, 38), QColor(0, 0, 0, 0));
-        p.fillRect(QRect(r.right(), 0, 1, stripHeight), line);
-        if (m_pulled && current)
+        if (!pictures)
+            p.fillRect(QRect(r.right(), 0, 1, stripHeight), line);
+        if (!pictures && m_pulled && current)
             p.fillRect(QRect(r.left() - 1, 0, 1, stripHeight), line);
 
         // What's left over once the close button has its place on both sides.
@@ -474,7 +671,11 @@ void TabStrip::paintEvent(QPaintEvent*)
             Paint::embossText(
                 p, text, (icon ? Qt::AlignLeft : Qt::AlignHCenter) | Qt::AlignVCenter, title, ink, c.titleShadow);
         }
-        if (i == m_hover && !m_dragging)
+        const QString closing = kind + (!m_overClose             ? QStringLiteral("Close")
+                                           : m_closePressed == i ? QStringLiteral("ClosePressed")
+                                                                 : QStringLiteral("CloseRollover"));
+        if (i == m_hover && !m_dragging &&
+            !Pictures::centre(p, closing, closeRect(i), c.dark && !m_overClose ? inkColor(this) : QColor()))
         {
             const QRectF x = closeRect(i);
             p.setRenderHint(QPainter::Antialiasing, true);
@@ -485,17 +686,28 @@ void TabStrip::paintEvent(QPaintEvent*)
                 p.drawRoundedRect(x, 2.5, 2.5);
             }
             p.setPen(QPen(m_overClose ? QColor(255, 255, 255) : inkColor(this), 1.5, Qt::SolidLine, Qt::RoundCap));
-            const QPointF m = x.center();
-            p.drawLine(m + QPointF(-2.8, -2.8), m + QPointF(2.8, 2.8));
-            p.drawLine(m + QPointF(-2.8, 2.8), m + QPointF(2.8, -2.8));
+            if (!Pictures::centre(
+                    p, QStringLiteral("TabCloseButton"), x, m_overClose ? QColor(Qt::white) : inkColor(this)))
+            {
+                const QPointF m = x.center();
+                p.drawLine(m + QPointF(-2.8, -2.8), m + QPointF(2.8, 2.8));
+                p.drawLine(m + QPointF(-2.8, 2.8), m + QPointF(2.8, -2.8));
+            }
             p.setRenderHint(QPainter::Antialiasing, false);
         }
     }
-    const QPointF m = QRectF(plusRect()).center();
-    p.setPen(Qt::NoPen);
-    p.fillRect(QRectF(qRound(m.x()) - 4, qRound(m.y()) - 1, 9, 1.5), inkColor(this));
-    p.fillRect(QRectF(qRound(m.x()) - 0.25, qRound(m.y()) - 4.75, 1.5, 9), inkColor(this));
-    p.fillRect(QRect(0, stripHeight - 1, width(), 1), line);
+    if (!pictures)
+        for (const QRect& r : {moreRect(), plusRect(), overviewRect()})
+            if (!r.isEmpty())
+                p.fillRect(QRect(r.left(), 0, 1, stripHeight), line);
+    if (!moreRect().isEmpty())
+        Paint::embossText(
+            p, moreRect().adjusted(0, 0, 0, -2), Qt::AlignCenter, QStringLiteral("»"), inkColor(this), c.titleShadow);
+    paintIcon(p, Artwork::tabPlus(), plusRect(), inkColor(this));
+    if (!overviewRect().isEmpty())
+        paintIcon(p, Artwork::allTabs(), overviewRect(), inkColor(this));
+    if (!pictures)
+        p.fillRect(QRect(0, stripHeight - 1, width(), 1), line);
 }
 
 void TabStrip::mousePressEvent(QMouseEvent* e)
@@ -511,6 +723,14 @@ void TabStrip::mousePressEvent(QMouseEvent* e)
     if (plusRect().contains(e->pos()))
     {
         emit newTabClicked();
+    }
+    else if (overviewRect().contains(e->pos()))
+    {
+        emit overviewClicked();
+    }
+    else if (moreRect().contains(e->pos()))
+    {
+        showMore();
     }
     else if (i >= 0 && closeRect(i).contains(e->pos()))
     {
@@ -537,7 +757,7 @@ void TabStrip::mouseMoveEvent(QMouseEvent* e)
     if (m_pulled)
     {
         m_tabs[m_current].left =
-            qBound(0.0, double(e->pos().x() - m_grabbedAt), plusRect().left() - m_tabs[m_current].width);
+            qBound(0.0, double(e->pos().x() - m_grabbedAt), moreRect().left() - m_tabs[m_current].width);
         // Where its middle is counts, or it could not be pulled past the ends.
         i = at(QPoint(int(m_tabs[m_current].left + m_tabs[m_current].width / 2), 0));
     }
@@ -612,6 +832,10 @@ bool TabStrip::event(QEvent* e)
         const int i = at(help->pos());
         if (i >= 0)
             QToolTip::showText(help->globalPos(), m_tabs[i].title.toHtmlEscaped(), this);
+        else if (plusRect().contains(help->pos()))
+            QToolTip::showText(help->globalPos(), tr("Open a new tab"), this);
+        else if (overviewRect().contains(help->pos()))
+            QToolTip::showText(help->globalPos(), tr("Show all tabs"), this);
         else
             QToolTip::hideText();
         return true;
@@ -712,8 +936,7 @@ void CornerPlus::paintEvent(QPaintEvent*)
     p.fillRect(QRect(0, 0, 1, height()), lineColor(this));
     p.fillRect(QRect(0, 0, width(), 1), lineColor(this));
     p.fillRect(QRect(0, height() - 1, width(), 1), lineColor(this));
-    p.fillRect(QRectF(9, 11.5, 9, 1.5), inkColor(this));
-    p.fillRect(QRectF(12.75, 7.75, 1.5, 9), inkColor(this));
+    Artwork::tabPlus()(p, rect(), inkColor(this));
 }
 
 void CornerPlus::enterEvent(QEnterEvent*)

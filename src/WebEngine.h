@@ -69,6 +69,10 @@ class WebTab : public QObject
     virtual bool showsNotice() const { return false; }
     // The website is shown although its certificate was refused.
     virtual bool isUnproven() const { return false; }
+    // The page's article by itself (Reader).
+    virtual void findArticle(const std::function<void(bool any)>& then) { then(false); }
+    virtual void setReader(bool) {}
+    virtual bool showsReader() const { return false; }
     virtual int progress() const = 0;
     virtual bool isPrivate() const = 0;
     virtual void edit(Edit what) = 0;

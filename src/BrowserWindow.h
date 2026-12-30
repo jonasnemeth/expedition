@@ -3,6 +3,7 @@
 
 #include "AquaWindow.h"
 
+#include <QHash>
 #include <QList>
 #include <QSet>
 #include <QUrl>
@@ -48,6 +49,8 @@ class BrowserWindow : public Aqua::Window
     static void loadLastSession();
     static bool reopenSession(WebEngine* engine);
 
+    void draw(QPainter& p); // all that's seen of it, the page as well
+
   protected:
     void changeEvent(QEvent* e) override;
     void closeEvent(QCloseEvent* e) override;
@@ -58,7 +61,12 @@ class BrowserWindow : public Aqua::Window
     void arrangeToolbar();
     void placeAddress();
     void showOverview(bool zoom = true);
+    TabOverview* overview() const;
+    bool overviewShown() const;
+    void toggleOverview();
     void addToReadingList();
+    void fillAddMenu(QMenu& menu);
+    void fillShareMenu(QMenu& menu);
     static void rememberSession();
     void showStart();
     void back();
@@ -99,6 +107,7 @@ class BrowserWindow : public Aqua::Window
     QList<Closed> m_closed;
     bool m_pageFullScreen = false;
     bool m_barsWereFull = false; // whether they were last put away for a full screen
+    bool m_barsWereRow = false;  // or for the row of all tabs
     bool m_wasFullScreen = false;
     bool m_menusInWindow = false;
 
@@ -113,7 +122,8 @@ class BrowserWindow : public Aqua::Window
     QSpacerItem* m_after = nullptr;
     Sidebar* m_sidebar;
     Drawer* m_drawer = nullptr;
-    TabOverview* m_overview;
+    TabOverview* m_grid;
+    TabOverview* m_row;
     Aqua::Segmented* m_downloads;
     AddressField* m_address;
     BookmarkStrip* m_bookmarks;
@@ -121,7 +131,8 @@ class BrowserWindow : public Aqua::Window
     FindStrip* m_find;
     QStackedWidget* m_pages;
     StartPage* m_start;
-    QSet<WebTab*> m_atStart; // tabs that show the start page
+    QSet<WebTab*> m_atStart;         // tabs that show the start page
+    QHash<WebTab*, QUrl> m_articles; // the page of a tab that the Reader could show
     QLabel* m_hover;
     QMenu* m_develop = nullptr;
     QAction* m_unblocked = nullptr;

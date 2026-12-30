@@ -5,6 +5,7 @@
 #include "AquaTheme.h"
 #include "Artwork.h"
 #include "Layout.h"
+#include "Pictures.h"
 #include "Settings.h"
 
 #include <QAbstractItemView>
@@ -19,7 +20,10 @@ using namespace Aqua;
 
 static constexpr int urlRole = Qt::UserRole + 1;
 static constexpr int suggestionLimit = 8;
-static constexpr int endWidth = 24; // icon at the left, button at the right
+static constexpr int endWidth = 24;  // icon at the left, button at the right
+static constexpr int plusWidth = 30; // the buttons joined to the field (Layout::joinedField)
+static constexpr int readerWidth = 62;
+static constexpr int badgeWidth = 52;
 
 AddressField::AddressField(bool isPrivate, QWidget* parent) : QWidget(parent), m_private(isPrivate)
 {
@@ -28,7 +32,6 @@ AddressField::AddressField(bool isPrivate, QWidget* parent) : QWidget(parent), m
     m_edit = new QLineEdit(this);
     m_edit->setFrame(false);
     m_edit->setAttribute(Qt::WA_MacShowFocusRect, false);
-    m_edit->setPlaceholderText(tr("Search or enter website name"));
     m_edit->setAccessibleName(tr("Address"));
     m_edit->installEventFilter(this);
     setFocusProxy(m_edit);
@@ -64,6 +67,7 @@ AddressField::AddressField(bool isPrivate, QWidget* parent) : QWidget(parent), m
         emit chosen(index.data(urlRole).toUrl());
     });
     auto refresh = [this] {
+        layOut();
         showAddress();
         update();
     };
@@ -151,33 +155,83 @@ void AddressField::showAddress()
     if (!editing)
         m_edit->setCursorPosition(0);
     m_edit->setFont(Theme::font(12));
+    m_edit->setPlaceholderText(
+        Layout::current().engineInField
+            ? tr("Search %1 or enter an address").arg(Address::searchEngine(Settings::text("SearchEngine")).name)
+            : tr("Search or enter website name"));
     QPalette pal = m_edit->palette();
     pal.setColor(QPalette::Base, Qt::transparent);
-    pal.setColor(QPalette::Text, m_private && !Theme::dark() ? QColor(255, 255, 255) : Theme::c().fieldText);
-    pal.setColor(
-        QPalette::PlaceholderText, m_private && !Theme::dark() ? QColor(200, 200, 205) : Theme::c().placeholder);
+    pal.setColor(QPalette::Text, shaded() ? QColor(255, 255, 255) : Theme::c().fieldText);
+    pal.setColor(QPalette::PlaceholderText, shaded() ? QColor(200, 200, 205) : Theme::c().placeholder);
     m_edit->setPalette(pal);
 }
 
 QRect AddressField::buttonRect() const
 {
-    return QRect(width() - endWidth, 0, endWidth, height());
+    return QRect(field().right() + 1 - endWidth, 0, endWidth, height());
+}
+
+bool AddressField::hasButton() const
+{
+    return m_loading || !Address::display(m_url).isEmpty();
+}
+
+QRect AddressField::field() const
+{
+    return Layout::current().joinedField ? rect().adjusted(plusWidth, 0, -readerWidth, 0) : rect();
+}
+
+QRect AddressField::plusRect() const
+{
+    return QRect(0, 0, field().left(), height());
+}
+
+QRect AddressField::readerRect() const
+{
+    return QRect(field().right() + 1, 0, width() - field().right() - 1, height());
+}
+
+void AddressField::setReader(ReaderState state)
+{
+    if (state == m_reader)
+        return;
+    m_reader = state;
+    update();
 }
 
 void AddressField::resizeEvent(QResizeEvent*)
 {
-    m_edit->setGeometry(endWidth, 2, width() - 2 * endWidth, height() - 4);
+    layOut();
+}
+
+void AddressField::layOut()
+{
+    m_edit->setGeometry(field().adjusted(endWidth, 2, -endWidth - (hasBadge() ? badgeWidth + 6 : 0), -2));
+}
+
+bool AddressField::hasBadge() const
+{
+    return m_private && Layout::current().joinedField;
+}
+
+// Later versions darken the whole field instead of a badge in it.
+bool AddressField::shaded() const
+{
+    return m_private && !Theme::dark() && !hasBadge();
 }
 
 void AddressField::mousePressEvent(QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton)
         return;
-    if (buttonRect().contains(e->pos()))
-    {
-        m_buttonDown = true;
+    m_down = hasButton() && buttonRect().contains(e->pos())             ? Button
+             : plusRect().contains(e->pos())                            ? Plus
+             : readerRect().contains(e->pos()) && m_reader != NoArticle ? ReaderButton
+                                                                        : Nothing;
+    if (m_down != Nothing)
         update();
-    }
+    else if (readerRect().contains(e->pos()))
+        return;
     else
     {
         edit();
@@ -186,16 +240,15 @@ void AddressField::mousePressEvent(QMouseEvent* e)
 
 void AddressField::mouseReleaseEvent(QMouseEvent* e)
 {
-    if (!m_buttonDown)
-        return;
-    m_buttonDown = false;
+    const Part pressed = m_down;
+    m_down = Nothing;
     update();
-    if (!buttonRect().contains(e->pos()))
-        return;
-    if (m_loading)
-        emit stopClicked();
-    else
-        emit reloadClicked();
+    if (pressed == Button && buttonRect().contains(e->pos()))
+        m_loading ? emit stopClicked() : emit reloadClicked();
+    else if (pressed == Plus && plusRect().contains(e->pos()))
+        emit plusClicked(mapToGlobal(plusRect().bottomLeft()));
+    else if (pressed == ReaderButton && readerRect().contains(e->pos()))
+        emit readerClicked();
 }
 
 bool AddressField::eventFilter(QObject*, QEvent* e)
@@ -227,40 +280,119 @@ bool AddressField::eventFilter(QObject*, QEvent* e)
     return false;
 }
 
+static void paintMagnifier(QPainter& p, const QRectF& r, const QColor& ink)
+{
+    p.setPen(QPen(ink, 1.6));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QRectF(r.left() + 3, r.top() + 2.5, 7.5, 7.5));
+    p.drawLine(QPointF(r.left() + 9.6, r.top() + 9.2), QPointF(r.left() + 13, r.top() + 12.8));
+}
+
+// The plus and the Reader's button: one long button, whose middle the field covers.
+void AddressField::paintButtons(QPainter& p)
+{
+    const Colors& c = Theme::c();
+    const bool active = Theme::isActive(this);
+    const QRectF whole = QRectF(rect()).adjusted(1, 0.5, -1, -2);
+    if (c.dark || !Pictures::draw(p,
+                      QStringLiteral("OneStepBookmarking") + (active ? QStringLiteral("AW") : QStringLiteral("IW")) +
+                          (m_down == Plus ? QStringLiteral("Pressed") : QString()),
+                      plusRect()))
+    {
+        p.save();
+        p.setClipRect(plusRect());
+        Paint::textured(p, whole, 3.5, m_down == Plus);
+        p.restore();
+    }
+    // Safari's picture is the button alone.
+    const QRectF plus = QRectF(plusRect()).translated(0, -1);
+    Artwork::bookmark()(p, plus.translated(0, 1), c.titleShadow);
+    Artwork::bookmark()(p, plus, active ? c.texGlyph : c.disabledText);
+
+    const QString kind = m_reader == Shown        ? QStringLiteral("ReaderActive")
+                         : m_down == ReaderButton ? QStringLiteral("ReaderPressed")
+                         : m_reader == Article    ? QStringLiteral("ReaderAvailable")
+                         : active                 ? QStringLiteral("ReaderDisabled")
+                                                  : QStringLiteral("ReaderDisabledInactive");
+    const QRectF reader = readerRect();
+    const bool lit = m_reader != NoArticle;
+    if (!Pictures::frame(p, kind + QStringLiteral("CapLeft"), kind + QStringLiteral("Stretch"),
+            kind + QStringLiteral("CapRight"), reader))
+    {
+        p.save();
+        p.setClipRect(reader);
+        Paint::textured(p, whole, 3.5, m_down == ReaderButton);
+        if (lit)
+        {
+            p.setPen(Qt::NoPen);
+            p.setBrush(m_reader == Shown ? QColor(128, 92, 190, 210) : QColor(66, 134, 224, 210));
+            p.drawPath(Paint::roundRect(whole, 3.5));
+        }
+        p.restore();
+    }
+    p.setFont(Theme::font(12));
+    Paint::embossText(p, reader.adjusted(0, 0, 0, -1), Qt::AlignCenter, tr("Reader"),
+        lit ? QColor(Qt::white) : c.disabledText, lit ? QColor(0, 0, 0, 90) : c.titleShadow);
+}
+
 void AddressField::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     const Colors& c = Theme::c();
-    const bool shaded = m_private && !c.dark;
-    const QRectF r = QRectF(rect()).adjusted(1.5, 0.5, -1.5, -1.5);
-    const QPainterPath shape = Paint::roundRect(r, c.mojave ? 5 : 3.5);
+    const bool shaded = this->shaded();
+    const bool joined = Layout::current().joinedField;
+    if (joined)
+        paintButtons(p);
+    const QRect box(0, 0, field().width(), height());
+    p.translate(field().left(), 0);
+    // Between the buttons it has corners, and its ring no room at the sides.
+    const QRectF r = joined ? QRectF(box).adjusted(0.5, 0.5, -0.5, -1.5) : QRectF(box).adjusted(1.5, 0.5, -1.5, -1.5);
+    const QPainterPath shape = Paint::roundRect(r, joined ? 0.5 : c.mojave ? 5 : 3.5);
     if (m_edit->hasFocus())
         Paint::focusRing(p, shape);
 
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 255, 255, c.dark ? 16 : 110));
-    p.drawPath(shape.translated(0, 1));
-    QLinearGradient border(r.topLeft(), r.bottomLeft());
-    border.setColorAt(0, c.fieldBorderTop);
-    border.setColorAt(1, c.fieldBorderBottom);
-    p.setBrush(border);
-    p.drawPath(shape);
+    const bool active = Theme::isActive(this);
+    const QString window = active ? QStringLiteral("UnifiedFieldAW") : QStringLiteral("UnifiedFieldIW");
+    const QString besidePlus = active ? QStringLiteral("OneStepBookmarkingUnifiedFieldAWCapLeft")
+                                      : QStringLiteral("OneStepBookmarkingUnifiedFieldIWCapLeft");
+    const bool pictures =
+        !shaded && joined &&
+        Pictures::frame(p, besidePlus, window + QStringLiteral("Stretch"), window + QStringLiteral("CapRight"), box);
+    if (!pictures)
+    {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, c.dark ? 16 : 110));
+        p.drawPath(shape.translated(0, 1));
+        QLinearGradient border(r.topLeft(), r.bottomLeft());
+        border.setColorAt(0, c.fieldBorderTop);
+        border.setColorAt(1, c.fieldBorderBottom);
+        p.setBrush(border);
+        p.drawPath(shape);
+    }
     const QRectF in = r.adjusted(1, 1, -1, -1);
-    const QPainterPath inside = Paint::roundRect(in, c.mojave ? 4 : 2.5);
-    p.setBrush(shaded ? QColor(98, 98, 104) : c.fieldBg);
-    p.drawPath(inside);
+    const QPainterPath inside = Paint::roundRect(in, joined ? 0.5 : c.mojave ? 4 : 2.5);
+    if (!pictures)
+    {
+        p.setBrush(shaded ? QColor(98, 98, 104) : c.fieldBg);
+        p.drawPath(inside);
+    }
 
     if (m_loading)
     {
         const qreal done = in.width() * qMax(5, m_progress) / 100.0;
         p.save();
         p.setClipPath(inside);
-        if (Layout::current().progressLine)
+        const bool line = Layout::current().progressLine;
+        const bool drawn =
+            pictures &&
+            Pictures::draw(p, line ? QStringLiteral("FluidProgressFillStretch") : QStringLiteral("ProgressFillStretch"),
+                QRectF(in.left(), 1, done, 20));
+        if (!drawn && line)
         {
             p.fillRect(QRectF(in.left(), in.bottom() - 2, done, 2), QColor(26, 127, 239));
         }
-        else
+        else if (!drawn)
         {
             QLinearGradient fill(in.topLeft(), in.bottomLeft());
             fill.setColorAt(0, c.dark ? QColor(52, 84, 130) : QColor(207, 226, 250));
@@ -274,10 +406,8 @@ void AddressField::paintEvent(QPaintEvent*)
     const QRectF left(5, (height() - 16) / 2.0, 16, 16);
     if (m_edit->hasFocus() || m_url.isEmpty() || m_url.scheme() == QLatin1String("about"))
     {
-        p.setPen(QPen(ink, 1.6));
-        p.setBrush(Qt::NoBrush);
-        p.drawEllipse(QRectF(left.left() + 3, left.top() + 2.5, 7.5, 7.5));
-        p.drawLine(QPointF(left.left() + 9.6, left.top() + 9.2), QPointF(left.left() + 13, left.top() + 12.8));
+        if (!Pictures::centre(p, QStringLiteral("SearchMagGlassTemplate"), left, ink))
+            paintMagnifier(p, left, ink);
     }
     else if (secure())
     {
@@ -297,6 +427,19 @@ void AddressField::paintEvent(QPaintEvent*)
             QPointF(left.left() + 2.5, left.center().y() - 0.5), QPointF(left.right() - 2.5, left.center().y() - 0.5));
     }
 
-    const QRectF button(buttonRect().adjusted(1, 0, 0, -1));
-    (m_loading ? Artwork::stop() : Artwork::reload())(p, button, m_buttonDown ? ink.darker(160) : ink);
+    if (hasBadge())
+    {
+        const QRectF badge(box.width() - endWidth - badgeWidth, (height() - 15) / 2 - 0.5, badgeWidth, 14);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.dark ? QColor(150, 150, 152) : QColor(104, 104, 106));
+        p.drawRoundedRect(badge, 2.5, 2.5);
+        p.setFont(Theme::font(9, true));
+        p.setPen(c.dark ? QColor(24, 24, 26) : QColor(Qt::white));
+        p.drawText(badge, Qt::AlignCenter, tr("PRIVATE"));
+    }
+
+    if (!hasButton())
+        return;
+    const QRectF button(buttonRect().translated(-field().left(), 0).adjusted(1, 0, 0, -1));
+    (m_loading ? Artwork::stop() : Artwork::reload())(p, button, m_down == Button ? ink.darker(160) : ink);
 }

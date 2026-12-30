@@ -1029,7 +1029,11 @@ void Style::drawPrimitive(PrimitiveElement pe, const QStyleOption *opt, QPainter
             path.addRoundedRect(r, 5, 5);
         }
         p->setPen(QPen(c.menuBorder, 1));
-        p->setBrush(c.menuBg);
+        // An app may have drawn what's below already, for it to shine through.
+        QColor ground = c.menuBg;
+        if (w && w->property("aquaBackdrop").toBool())
+            ground.setAlpha(qMin(ground.alpha(), 232));
+        p->setBrush(ground);
         p->drawPath(path);
         p->restore();
         return;
@@ -1177,6 +1181,10 @@ void Style::drawControl(ControlElement ce, const QStyleOption *opt, QPainter *p,
             shortcut = macShortcut(text.mid(tab + 1));
             text = text.left(tab);
         }
+        // Letters aren't underlined here, so what marks them goes: "Cu&t", but "A && B".
+        for (int i = 0; i < text.size(); ++i)
+            if (text.at(i) == QLatin1Char('&'))
+                text.remove(i, 1); // the next one, if there is, stays
         int left = r.left() + 20;
         if (!mi->icon.isNull()) {
             const int is = 16;

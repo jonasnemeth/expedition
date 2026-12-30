@@ -57,6 +57,7 @@ static const QHash<QByteArray, QVariant>& defaults()
         {"AlwaysShowTabs", false},
         // Sites the user took off the start page
         {"HiddenSites", QStringList()},
+        {"TopSites", 12}, // how many it shows: 6, 12 or 24
     };
     return values;
 }

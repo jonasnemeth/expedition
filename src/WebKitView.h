@@ -9,6 +9,7 @@
 #include <QBasicTimer>
 #include <QImage>
 #include <QList>
+#include <QTimer>
 #include <QWidget>
 #include <memory>
 
@@ -58,6 +59,7 @@ class WebKitView : public QWidget
     void timerEvent(QTimerEvent* e) override;
 
   private:
+    void putAway();
     void fit();
     void passButton(QMouseEvent* e, bool pressed, int clicks);
     void passKey(QKeyEvent* e, bool pressed);
@@ -74,6 +76,7 @@ class WebKitView : public QWidget
     // into m_picture (elsewhere).
     std::unique_ptr<DirectSurface> m_direct;
     QImage m_picture;
+    QByteArray m_kept; // how the page looked when it was put away
     int m_clicks = 0;
 
     // Fingers on a touchpad: how fast they went lately, and the page's gliding on
@@ -92,6 +95,7 @@ class WebKitView : public QWidget
     qint64 m_glided = 0;
     qint64 m_glideFrom = 0; // when the fingers last moved
     QBasicTimer m_glideTimer;
+    QTimer m_awayTimer;
     QPointF m_carried; // speed left over from the glide a new swipe ended
     qint64 m_carriedAt = 0;
 };

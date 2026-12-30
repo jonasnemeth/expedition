@@ -8,6 +8,7 @@
 #include "AquaWidgets.h"
 #include "Blocker.h"
 #include "Icons.h"
+#include "Pictures.h"
 #include "Layout.h"
 #include "Library.h"
 #include "Settings.h"
@@ -26,6 +27,10 @@
 #include <QListWidget>
 #include <QLineEdit>
 #include <QPainter>
+#include <QStandardPaths>
+#include <QSettings>
+#include <QRadioButton>
+#include <QProcess>
 #include <QPointer>
 #include <QPushButton>
 #include <QSlider>
@@ -44,7 +49,9 @@ enum Drawing
     Hand,
     Globe,
     Puzzle,
-    Gear
+    Gear,
+    Person,
+    Record
 };
 
 // For icon themes that have none.
@@ -70,6 +77,37 @@ static QIcon drawn(int what)
         p.setBrush(metal);
         p.drawRect(QRectF(13.5, 8.5, 5, 6));
         break;
+    case Person: {
+        QLinearGradient black(0, 3, 0, 30);
+        black.setColorAt(0, QColor(70, 70, 72));
+        black.setColorAt(1, QColor(12, 12, 14));
+        QPainterPath shape;
+        shape.setFillRule(Qt::WindingFill);
+        shape.addEllipse(QRectF(10.5, 3, 11, 14));
+        shape.addRect(QRectF(13, 14, 6, 6));
+        shape.moveTo(3.5, 29);
+        shape.cubicTo(3.5, 21, 9, 21, 13, 18.5);
+        shape.lineTo(19, 18.5);
+        shape.cubicTo(23, 21, 28.5, 21, 28.5, 29);
+        shape.closeSubpath();
+        p.fillPath(shape, black);
+        break;
+    }
+    case Record: {
+        QLinearGradient black(0, 2, 0, 30);
+        black.setColorAt(0, QColor(84, 84, 88));
+        black.setColorAt(1, QColor(20, 20, 22));
+        p.setPen(QPen(QColor(10, 10, 12), 1));
+        p.setBrush(black);
+        p.drawRoundedRect(QRectF(2.5, 3.5, 27, 25), 3, 3);
+        QRadialGradient red(QPointF(15, 13), 9);
+        red.setColorAt(0, QColor(255, 120, 110));
+        red.setColorAt(1, QColor(206, 20, 16));
+        p.setPen(QPen(QColor(245, 245, 245), 1.6));
+        p.setBrush(red);
+        p.drawEllipse(QRectF(10, 10, 12, 12));
+        break;
+    }
     case TabCards:
         p.drawRoundedRect(QRectF(3.5, 4.5, 12, 8), 2, 2);
         p.drawRoundedRect(QRectF(16.5, 4.5, 12, 8), 2, 2);
@@ -173,6 +211,77 @@ static QCheckBox* check(const char* key, const QString& label)
     return box;
 }
 
+// One of a few, all in sight.
+static QWidget* radios(const char* key, const Choices& choices)
+{
+    auto* group = new QWidget;
+    auto* v = new QVBoxLayout(group);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(3);
+    for (const auto& c : choices)
+    {
+        auto* button = new QRadioButton(c.first);
+        button->setChecked(Settings::instance().value(key) == c.second);
+        QObject::connect(button, &QRadioButton::toggled, group, [key, value = c.second](bool on) {
+            if (on)
+                Settings::instance().set(key, value);
+        });
+        v->addWidget(button);
+    }
+    return group;
+}
+
+static Choices searchEngineChoices()
+{
+    Choices engines;
+    for (const Address::SearchEngine& e : Address::searchEngines())
+        engines << qMakePair(e.name, QVariant(e.id));
+    return engines;
+}
+
+static QWidget* autoplay()
+{
+    return choice("Autoplay", {{Preferences::tr("Stop Media with Sound"), QStringLiteral("silent")},
+                                  {Preferences::tr("Never Auto-Play"), QStringLiteral("never")},
+                                  {Preferences::tr("Allow All Auto-Play"), QStringLiteral("always")}});
+}
+
+static QWidget* pageZoom()
+{
+    Choices zooms;
+    for (int z : {75, 85, 100, 115, 125, 150, 175, 200})
+        zooms << qMakePair(QStringLiteral("%1 %").arg(z), QVariant(z));
+    return choice("PageZoom", zooms);
+}
+
+// Which browser the desktop opens links with, and a way to make it this one.
+static QWidget* defaultBrowser()
+{
+    static const QString own = QStringLiteral("darwinism-expedition.desktop");
+    auto* popup = new PopUp;
+    auto* ask = new QProcess(popup);
+    QObject::connect(ask, &QProcess::finished, popup, [popup, ask] {
+        const QString now = QString::fromUtf8(ask->readAllStandardOutput()).trimmed();
+        popup->clear();
+        if (now != own && !now.isEmpty())
+        {
+            const QSettings entry(
+                QStandardPaths::locate(QStandardPaths::ApplicationsLocation, now), QSettings::IniFormat);
+            const QString name = entry.value(QStringLiteral("Desktop Entry/Name")).toString();
+            popup->addItem(name.isEmpty() ? QString(now).remove(QStringLiteral(".desktop")) : name, now);
+        }
+        popup->addItem(QApplication::applicationDisplayName(), own);
+        popup->setCurrentIndex(0);
+    });
+    ask->start(QStringLiteral("xdg-settings"), {QStringLiteral("get"), QStringLiteral("default-web-browser")});
+    QObject::connect(popup, &PopUp::activated, popup, [popup] {
+        QProcess::startDetached(QStringLiteral("xdg-settings"),
+            {QStringLiteral("set"), QStringLiteral("default-web-browser"), popup->currentData().toString()});
+    });
+    popup->addItem(QApplication::applicationDisplayName(), own);
+    return popup;
+}
+
 static QFormLayout* form(QWidget* pane)
 {
     auto* f = new QFormLayout(pane);
@@ -212,13 +321,18 @@ Preferences::Preferences(WebEngine* engine) : m_engine(engine)
     setAttribute(Qt::WA_QuitOnClose, false);
     setAttribute(Qt::WA_DeleteOnClose);
     m_panes = new QStackedWidget;
+    const bool classic = Layout::current().classicPanes;
     addPane(tr("General"), {QStringLiteral("preferences-system"), QStringLiteral("preferences-desktop")}, Switch,
         generalPane());
     addPane(tr("Tabs"), {}, TabCards, tabsPane());
-    addPane(tr("Search"), {}, Lens, searchPane());
+    if (!classic)
+        addPane(tr("Search"), {}, Lens, searchPane());
     addPane(tr("Security"), {}, Lock, securityPane());
-    addPane(tr("Privacy"), {}, Hand, privacyPane());
-    addPane(tr("Websites"), {}, Globe, websitesPane());
+    addPane(tr("Privacy"), {}, classic ? Person : Hand, privacyPane());
+    if (classic)
+        addPane(tr("Notifications"), {}, Record, notificationsPane());
+    else
+        addPane(tr("Websites"), {}, Globe, websitesPane());
     if (m_engine->canBlock())
         addPane(tr("Extensions"), {}, Puzzle, extensionsPane());
     addPane(tr("Advanced"), {}, Gear, advancedPane());
@@ -230,7 +344,11 @@ Preferences::Preferences(WebEngine* engine) : m_engine(engine)
 
 void Preferences::addPane(const QString& name, const QStringList& icons, int drawing, QWidget* pane)
 {
-    QIcon icon;
+    static const QHash<int, QString> originals = {{TabCards, QStringLiteral("TabsPreferences")},
+        {Lock, QStringLiteral("SecurityPreferences")}, {Puzzle, QStringLiteral("ExtensionsPrefIcon32")},
+        {Lens, QStringLiteral("SearchPreferences")}, {Hand, QStringLiteral("PrivacyPreferences")},
+        {Record, QStringLiteral("NotificationsPreferences")}};
+    QIcon icon = originals.contains(drawing) ? Pictures::icon(originals.value(drawing)) : QIcon();
     for (const QString& i : icons)
         if (icon.isNull())
             icon = QIcon::fromTheme(i);
@@ -267,6 +385,13 @@ QWidget* Preferences::generalPane()
         {Layout::current().start == Layout::Favorites ? tr("Favorites") : tr("Top Sites"), QStringLiteral("sites")},
         {tr("Homepage"), QStringLiteral("home")}, {tr("Empty Page"), QStringLiteral("empty")},
         {tr("Same Page"), QStringLiteral("same")}};
+    const bool classic = Layout::current().classicPanes;
+    if (classic)
+    {
+        f->addRow(tr("Default web browser:"), defaultBrowser());
+        f->addRow(tr("Default search engine:"), choice("SearchEngine", searchEngineChoices()));
+        f->addItem(new QSpacerItem(0, 6));
+    }
     f->addRow(tr("Expedition opens with:"),
         choice("OpensWith", {{tr("A new window"), QStringLiteral("new")},
                                 {tr("All windows from last session"), QStringLiteral("last")}}));
@@ -291,6 +416,11 @@ QWidget* Preferences::generalPane()
     f->addRow(tr("Remove history items:"),
         choice("KeepHistoryDays", {{tr("After one day"), 1}, {tr("After one week"), 7}, {tr("After two weeks"), 14},
                                       {tr("After one month"), 31}, {tr("After one year"), 365}, {tr("Manually"), 0}}));
+    if (Layout::current().start != Layout::Favorites)
+        f->addRow(tr("Top Sites shows:"),
+            choice("TopSites", {{tr("6 sites"), 6}, {tr("12 sites"), 12}, {tr("24 sites"), 24}}));
+    if (classic)
+        f->addItem(new QSpacerItem(0, 6));
     auto* folder = new PopUp;
     auto show = [folder] {
         const QString path = Settings::text("DownloadFolder");
@@ -312,10 +442,13 @@ QWidget* Preferences::generalPane()
         }
         QTimer::singleShot(0, folder, show);
     });
-    f->addRow(tr("File download location:"), folder);
+    f->addRow(classic ? tr("Save downloaded files to:") : tr("File download location:"), folder);
     f->addRow(tr("Remove download list items:"),
         choice("ClearDownloads",
             {{tr("Manually"), QStringLiteral("byhand")}, {tr("Upon Successful Download"), QStringLiteral("done")}}));
+    if (classic) // all of one width, as wide as the homepage
+        for (PopUp* popup : pane->findChildren<PopUp*>())
+            popup->setFixedWidth(home->minimumWidth());
     return pane;
 }
 
@@ -391,10 +524,7 @@ QWidget* Preferences::searchPane()
 {
     auto* pane = new QWidget;
     QFormLayout* f = form(pane);
-    Choices engines;
-    for (const Address::SearchEngine& e : Address::searchEngines())
-        engines << qMakePair(e.name, QVariant(e.id));
-    f->addRow(tr("Search engine:"), choice("SearchEngine", engines));
+    f->addRow(tr("Search engine:"), choice("SearchEngine", searchEngineChoices()));
     f->addRow(tr("Smart Search Field:"), check("SuggestBookmarks", tr("Show matching bookmarks")));
     f->addRow(QString(), check("SuggestHistory", tr("Show matching pages from the history")));
     f->addRow(
@@ -406,17 +536,22 @@ QWidget* Preferences::privacyPane()
 {
     auto* pane = new QWidget;
     QFormLayout* f = form(pane);
-    f->addRow(tr("Block cookies:"),
-        choice("Cookies", {{tr("From third parties and advertisers"), QStringLiteral("visited")},
-                              {tr("Always"), QStringLiteral("never")}, {tr("Never"), QStringLiteral("always")}}));
-    f->addRow(tr("Website tracking:"), check("PreventTracking", tr("Prevent cross-site tracking")));
+    const bool classic = Layout::current().classicPanes;
+    const Choices cookies = {{tr("From third parties and advertisers"), QStringLiteral("visited")},
+        {tr("Always"), QStringLiteral("never")}, {tr("Never"), QStringLiteral("always")}};
+    QWidget* tracking = check("PreventTracking", tr("Prevent cross-site tracking"));
+    if (!classic)
+    {
+        f->addRow(tr("Block cookies:"), choice("Cookies", cookies));
+        f->addRow(tr("Website tracking:"), tracking);
+    }
     auto* data = new QPushButton(tr("Remove All Website Data…"));
     connect(data, &QPushButton::clicked, this, [this] {
         if (alert(this, tr("Remove all cookies and stored pages?"), tr("You will be logged out of websites."),
                 {tr("Remove"), tr("Cancel")}, 1) == 0)
             m_engine->clearWebsiteData();
     });
-    f->addRow(tr("Website data:"), data);
+    f->addRow(classic ? tr("Cookies and other website data:") : tr("Website data:"), data);
     auto* history = new QPushButton(tr("Clear History…"));
     connect(history, &QPushButton::clicked, this, [this] {
         if (alert(this, tr("Clear the whole history?"), tr("Bookmarks stay. This can’t be undone."),
@@ -428,6 +563,27 @@ QWidget* Preferences::privacyPane()
         }
     });
     f->addRow(QString(), history);
+    if (!classic)
+        return pane;
+    const Choices ask = {{tr("Prompt for each website"), true}, {tr("Deny without prompting"), false}};
+    f->addRow(tr("Block cookies and other website data:"), radios("Cookies", cookies));
+    f->addRow(tr("Limit website access to location services:"), radios("AskForLocation", ask));
+    f->addRow(tr("Limit access to camera and microphone:"), radios("AskForCamera", ask));
+    f->addRow(tr("Website tracking:"), tracking);
+    f->addRow(tr("Smart Search Field:"), check("SuggestBookmarks", tr("Show matching bookmarks")));
+    f->addRow(QString(), check("SuggestHistory", tr("Show matching pages from the history")));
+    return pane;
+}
+
+QWidget* Preferences::notificationsPane()
+{
+    auto* pane = new QWidget;
+    auto* v = new QVBoxLayout(pane);
+    v->setContentsMargins(40, 22, 40, 24);
+    v->setSpacing(10);
+    v->addWidget(new QLabel(tr("Websites can show alerts on your desktop once you have agreed.")));
+    v->addWidget(check("AskForNotifications", tr("Allow websites to ask for permission to send notifications")));
+    v->addStretch();
     return pane;
 }
 
@@ -438,6 +594,8 @@ QWidget* Preferences::securityPane()
     f->addRow(tr("Fraudulent sites:"), check("WarnAboutFraud", tr("Warn when visiting a fraudulent website")));
     f->addRow(tr("Connections:"), check("PreferSecure", tr("Use HTTPS wherever a website offers it")));
     f->addRow(tr("Web content:"), check("JavaScript", tr("Enable JavaScript")));
+    if (Layout::current().classicPanes)
+        f->addRow(QString(), check("BlockPopUps", tr("Block pop-up windows")));
     f->addRow(tr("Lockdown:"), check("Lockdown", tr("Leave out what attacks often use")));
     f->addRow(QString(),
         note(tr("For people who may be targeted. Websites get slower, and games and video calls stop working. "
@@ -455,13 +613,8 @@ QWidget* Preferences::websitesPane()
     auto* pane = new QWidget;
     QFormLayout* f = form(pane);
     const Choices ask = {{tr("Ask"), true}, {tr("Deny"), false}};
-    f->addRow(tr("Auto-Play:"), choice("Autoplay", {{tr("Stop Media with Sound"), QStringLiteral("silent")},
-                                                       {tr("Never Auto-Play"), QStringLiteral("never")},
-                                                       {tr("Allow All Auto-Play"), QStringLiteral("always")}}));
-    Choices zooms;
-    for (int z : {75, 85, 100, 115, 125, 150, 175, 200})
-        zooms << qMakePair(QStringLiteral("%1 %").arg(z), QVariant(z));
-    f->addRow(tr("Page Zoom:"), choice("PageZoom", zooms));
+    f->addRow(tr("Auto-Play:"), autoplay());
+    f->addRow(tr("Page Zoom:"), pageZoom());
     f->addRow(tr("Camera and Microphone:"), choice("AskForCamera", ask));
     f->addRow(tr("Location:"), choice("AskForLocation", ask));
     f->addRow(tr("Notifications:"), choice("AskForNotifications", ask));
@@ -543,6 +696,11 @@ QWidget* Preferences::advancedPane()
     for (int s : {9, 10, 11, 12, 14, 18, 24})
         sizes << qMakePair(QString::number(s), QVariant(s));
     f->addRow(tr("Smallest font size:"), choice("SmallestFont", sizes));
+    if (Layout::current().classicPanes)
+    {
+        f->addRow(tr("Page zoom:"), pageZoom());
+        f->addRow(tr("Auto-play:"), autoplay());
+    }
     auto* speed = new QSlider(Qt::Horizontal);
     speed->setRange(50, 250);
     speed->setPageStep(25);

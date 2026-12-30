@@ -22,6 +22,13 @@ class AddressField : public QWidget
     // The browser's own words are there instead of the website; no lock for them.
     void setNotice(bool on);
     void setUnproven(bool on);
+    enum ReaderState
+    {
+        NoArticle,
+        Article,
+        Shown
+    };
+    void setReader(ReaderState state);
     void setIcon(const QIcon& icon);
     void setProgress(bool loading, int percent);
     void edit();
@@ -36,6 +43,8 @@ class AddressField : public QWidget
     void reloadClicked();
     void stopClicked();
     void left();
+    void plusClicked(const QPoint& below);
+    void readerClicked();
 
   protected:
     void paintEvent(QPaintEvent* e) override;
@@ -47,7 +56,22 @@ class AddressField : public QWidget
   private:
     void showAddress();
     void suggest(const QString& text);
+    enum Part
+    {
+        Nothing,
+        Button, // reload or stop
+        Plus,
+        ReaderButton
+    };
+    void layOut();
+    bool hasBadge() const;
+    bool shaded() const;
+    void paintButtons(QPainter& p);
+    QRect field() const; // without what's joined to it
     QRect buttonRect() const;
+    bool hasButton() const; // there is a page to stop or load again
+    QRect plusRect() const;
+    QRect readerRect() const;
     bool secure() const { return !m_notice && !m_unproven && m_url.scheme() == QLatin1String("https"); }
     bool m_notice = false;
     bool m_unproven = false;
@@ -61,6 +85,7 @@ class AddressField : public QWidget
     bool m_loading = false;
     bool m_typed = false;
     QString m_before; // what had been typed before the last letter
-    bool m_buttonDown = false;
+    Part m_down = Nothing;
+    ReaderState m_reader = NoArticle;
     int m_progress = 0;
 };

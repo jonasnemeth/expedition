@@ -1,6 +1,7 @@
 // Bars and the sidebar slide in and out instead of jumping.
 #pragma once
 
+#include <QIcon>
 #include <QWidget>
 
 namespace Slide
@@ -9,6 +10,8 @@ namespace Slide
 // screen, or if ATONCE. Bars paint from their lower edge, so they come out from
 // under the toolbar.
 void bar(QWidget* bar, bool on, int full, bool atOnce);
+// An icon that jumps from one place in WINDOW to another, in a bow.
+void jump(QWidget* window, const QIcon& icon, const QPoint& from, const QPoint& to);
 } // namespace Slide
 
 // Holds the sidebar, which keeps its width while the drawer is pulled out.

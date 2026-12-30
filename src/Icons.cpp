@@ -1,5 +1,7 @@
 #include "Icons.h"
 
+#include "Address.h"
+
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -19,7 +21,7 @@ static constexpr int askAgainDays = 7;
 
 static QString path(const QUrl& page, bool large)
 {
-    const QString host = page.host(QUrl::FullyEncoded);
+    const QString host = Address::site(page);
     if (host.isEmpty() || host.contains(QLatin1Char('/')) || host.startsWith(QLatin1Char('.')))
         return {};
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/Icons/") + host +
@@ -44,10 +46,10 @@ static QHash<QString, QIcon>& known()
 void Icons::keep(const QUrl& page, const QIcon& icon)
 {
     const QString file = path(page, false);
-    if (icon.isNull() || file.isEmpty() || known().contains(page.host()))
+    if (icon.isNull() || file.isEmpty() || known().contains(Address::site(page)))
         return;
     save(icon.pixmap(32, 32).toImage(), file);
-    known().insert(page.host(), icon);
+    known().insert(Address::site(page), icon);
 }
 
 bool Icons::wantsLarge(const QUrl& page)
@@ -117,12 +119,12 @@ QPixmap Icons::best(const QUrl& page)
 
 QIcon Icons::small(const QUrl& page)
 {
-    const auto it = known().constFind(page.host());
+    const auto it = known().constFind(Address::site(page));
     if (it != known().constEnd())
         return *it;
     const QPixmap kept = best(page);
     if (!kept.isNull())
-        return *known().insert(page.host(), QIcon(kept));
+        return *known().insert(Address::site(page), QIcon(kept));
     static const QIcon globe = [] {
         QPixmap pixmap(32, 32);
         pixmap.setDevicePixelRatio(2);

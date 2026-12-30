@@ -11,6 +11,7 @@
 #include "FirstBookmarks.h"
 #include "Icons.h"
 #include "Layout.h"
+#include "Pictures.h"
 #include "Library.h"
 #include "Panels.h"
 #include "Preferences.h"
@@ -20,7 +21,8 @@
 #include "Slide.h"
 #include "StartPage.h"
 #include "Strips.h"
-#include "TabOverview.h"
+#include "TabGrid.h"
+#include "TabRow.h"
 #include "WebEngine.h"
 
 #include <QApplication>
@@ -35,6 +37,7 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QSpacerItem>
@@ -96,8 +99,15 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
     m_pages = new QStackedWidget;
     m_start = new StartPage;
     m_pages->addWidget(m_start);
-    m_overview = new TabOverview;
-    m_pages->addWidget(m_overview);
+    m_grid = new TabGrid;
+    m_row = new TabRow;
+    for (TabOverview* overview : {m_grid, m_row})
+    {
+        m_pages->addWidget(overview);
+        connect(overview, &TabOverview::chosen, this, &BrowserWindow::select);
+        connect(overview, &TabOverview::newTabClicked, this, [this] { openTab(); });
+        connect(overview, &TabOverview::closeClicked, this, &BrowserWindow::closeTab);
+    }
     m_sidebar = new Sidebar;
     auto* beside = new QWidget;
     auto* w = new QVBoxLayout(beside);
@@ -136,22 +146,18 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
         [this](const QUrl& url, bool newTab) { newTab ? void(openTab(url, true)) : go(url); });
     connect(m_bookmarks, &BookmarkStrip::sidebarClicked, this,
         [] { Settings::instance().set("Sidebar", !Settings::on("Sidebar")); });
+    connect(
+        m_sidebar, &Sidebar::addClicked, this, [this](bool toRead) { toRead ? addToReadingList() : addBookmark(); });
     connect(m_sidebar, &Sidebar::opened, this,
         [this](const QUrl& url, bool newTab) { newTab ? void(openTab(url, true)) : go(url); });
-    connect(m_overview, &TabOverview::chosen, this, &BrowserWindow::select);
-    connect(m_overview, &TabOverview::newTabClicked, this, [this] { openTab(); });
-    connect(m_overview, &TabOverview::closeClicked, this, [this](int i) {
-        const bool last = m_tabs.size() == 1;
-        closeTab(i);
-        if (!last)
-            showOverview(false);
-    });
     connect(m_bookmarks, &BookmarkStrip::sitesClicked, this, &BrowserWindow::showStart);
     connect(m_start, &StartPage::opened, this,
         [this](const QUrl& url, bool newTab) { newTab ? void(openTab(url, true)) : go(url); });
     connect(m_tabStrip, &TabStrip::chosen, this, &BrowserWindow::select);
     connect(m_tabStrip, &TabStrip::closeClicked, this, &BrowserWindow::closeTab);
     connect(m_tabStrip, &TabStrip::newTabClicked, this, [this] { openTab(); });
+    connect(m_tabStrip, &TabStrip::overviewClicked, this, &BrowserWindow::toggleOverview);
+    connect(m_bookmarks, &BookmarkStrip::newTabClicked, this, [this] { openTab(); });
     connect(m_tabStrip, &TabStrip::reloadClicked, this, [this](int i) { m_tabs[i]->reload(false); });
     connect(m_tabStrip, &TabStrip::closeOthersClicked, this, [this](int keep) {
         WebTab* kept = m_tabs[keep];
@@ -179,7 +185,14 @@ BrowserWindow::BrowserWindow(WebEngine* engine, bool isPrivate) : m_engine(engin
     buildMenus();
     arrangeToolbar();
     updateBars();
-    connect(&Theme::instance(), &Theme::designChanged, this, &BrowserWindow::arrangeToolbar);
+    connect(&Theme::instance(), &Theme::designChanged, this, [this] {
+        arrangeToolbar();
+        for (WebTab* tab : std::as_const(m_tabs))
+            emit tab->titleChanged(); // the start page has another name
+        // The new design may have another overview.
+        if (m_pages->currentWidget() == m_grid || m_pages->currentWidget() == m_row)
+            showCurrent();
+    });
     connect(&Settings::instance(), &Settings::changed, this, &BrowserWindow::updateBars);
     restoreFrame(QStringLiteral("browser"), QSize(1080, 720));
 }
@@ -217,34 +230,25 @@ void BrowserWindow::buildToolbar()
     m_overviewButton = new Segmented(Segmented::Momentary);
     m_overviewButton->addSegment(Artwork::overview(), 29);
     m_overviewButton->setSegmentToolTip(0, tr("Show all tabs"));
-    connect(m_overviewButton, &Segmented::clicked, this,
-        [this] { m_pages->currentWidget() == m_overview ? m_overview->leave() : showOverview(); });
+    connect(m_overviewButton, &Segmented::clicked, this, &BrowserWindow::toggleOverview);
     m_share = new Segmented(Segmented::Momentary);
     m_share->addSegment(Artwork::share(), 27);
     m_share->setSegmentToolTip(0, tr("Share this page"));
     auto* shareMenu = new QMenu(this);
-    shareMenu->addAction(tr("Add to Reading List"), this, &BrowserWindow::addToReadingList);
-    shareMenu->addAction(tr("Add Bookmark…"), this, &BrowserWindow::addBookmark);
-    shareMenu->addSeparator();
-    shareMenu->addAction(tr("Email This Page"), this, &BrowserWindow::emailPage);
-    shareMenu->addAction(tr("Copy Link"), this, [this] {
-        if (!Address::display(current()->url()).isEmpty())
-            QApplication::clipboard()->setText(current()->url().toString(QUrl::FullyEncoded));
+    connect(shareMenu, &QMenu::aboutToShow, this, [this, shareMenu] {
+        shareMenu->clear();
+        fillShareMenu(*shareMenu);
     });
     m_share->setSegmentMenu(0, shareMenu);
     m_address = new AddressField(m_private);
     m_downloads = new Segmented(Segmented::Momentary);
     m_downloads->addSegment(Artwork::downloads(), 27);
     m_downloads->setSegmentToolTip(0, tr("Show downloads"));
-    connect(m_downloads, &Segmented::clicked, this, [] {
-        DownloadsPanel::instance()->show();
-        DownloadsPanel::instance()->raise();
-        DownloadsPanel::instance()->activateWindow();
-    });
+    connect(m_downloads, &Segmented::clicked, this, [this] { DownloadsPanel::instance()->open(m_downloads); });
     // There only while there's something in the list.
     auto showRunning = [this] {
         m_downloads->setTint(DownloadsPanel::instance()->running() > 0 ? QColor(26, 127, 239) : QColor());
-        m_downloads->setVisible(!DownloadsPanel::instance()->isEmpty());
+        m_downloads->setVisible(Layout::current().alwaysDownloads || !DownloadsPanel::instance()->isEmpty());
         QTimer::singleShot(0, this, &BrowserWindow::placeAddress);
     };
     connect(DownloadsPanel::instance(), &DownloadsPanel::changed, this, showRunning);
@@ -254,6 +258,12 @@ void BrowserWindow::buildToolbar()
     connect(m_address, &AddressField::chosen, this, &BrowserWindow::go);
     connect(m_address, &AddressField::reloadClicked, this, [this] { current()->reload(false); });
     connect(m_address, &AddressField::stopClicked, this, [this] { current()->stop(); });
+    connect(m_address, &AddressField::plusClicked, this, [this](const QPoint& below) {
+        QMenu menu;
+        fillAddMenu(menu);
+        menu.exec(below);
+    });
+    connect(m_address, &AddressField::readerClicked, this, [this] { current()->setReader(!current()->showsReader()); });
     connect(m_address, &AddressField::left, this, [this] { current()->widget()->setFocus(); });
 }
 
@@ -285,7 +295,7 @@ void BrowserWindow::arrangeToolbar()
         }
         QWidget* part = parts.value(p);
         bar->addWidget(part, p == Layout::Address && !layout.addressShare ? 1 : 0);
-        part->setVisible(p != Layout::Downloads || !DownloadsPanel::instance()->isEmpty());
+        part->setVisible(p != Layout::Downloads || layout.alwaysDownloads || !DownloadsPanel::instance()->isEmpty());
     }
     if (layout.cornerPlus)
         bar->addSpacing(m_corner->width() - 6);
@@ -293,6 +303,15 @@ void BrowserWindow::arrangeToolbar()
     m_address->setMaximumWidth(QWIDGETSIZE_MAX);
     titleBar()->toolbar()->setMinimumHeight(0);
     titleBar()->setCompact(layout.oneRow);
+    titleBar()->setBackground(
+        !layout.seamlessBars ? TitleBar::Background() : [this](QPainter& p, const QRectF& r, bool active) {
+        const Colors& c = Theme::c();
+        const double share = Bars::share(m_bookmarks);
+        Bars::paint(p, r, this, 0, 1 - share);
+        p.fillRect(QRectF(0, 0, r.width(), 1), active ? c.barHighlight : c.barHighlightInactive);
+        if (!share && m_tabs.size() < 2)
+            p.fillRect(QRectF(0, r.height() - 1, r.width(), 1), active ? c.barLine : c.barLineInactive);
+    });
     titleBar()->setToolbarVisible(true);
     m_address->reset();
     updateBars();
@@ -367,7 +386,11 @@ void BrowserWindow::buildMenus()
     editing->addAction(tr("Paste"), keys("Ctrl+V"), this, [this] { edit(WebTab::Paste); });
     editing->addAction(tr("Select All"), keys("Ctrl+A"), this, [this] { edit(WebTab::SelectAll); });
     editing->addSeparator();
-    editing->addAction(tr("Find…"), keys("Ctrl+F"), this, [this] { m_find->open(); });
+    editing->addAction(tr("Find…"), keys("Ctrl+F"), this, [this] {
+        // There's nothing to look through on the start page and among all tabs.
+        if (m_pages->currentWidget() == current()->widget())
+            m_find->open();
+    });
     editing->addAction(tr("Find Next"), keys("Ctrl+G"), this, [this] { current()->find(m_find->text(), false); });
     editing->addAction(
         tr("Find Previous"), keys("Ctrl+Shift+G"), this, [this] { current()->find(m_find->text(), true); });
@@ -388,8 +411,7 @@ void BrowserWindow::buildMenus()
     connect(&Settings::instance(), &Settings::changed, bookmarksBar, rename);
     rename();
     view->addSeparator();
-    view->addAction(tr("Show All Tabs"), keys("Ctrl+Shift+\\"), this,
-        [this] { m_pages->currentWidget() == m_overview ? m_overview->leave() : showOverview(); });
+    view->addAction(tr("Show All Tabs"), keys("Ctrl+Shift+\\"), this, &BrowserWindow::toggleOverview);
     view->addSeparator();
     view->addAction(tr("Stop"), keys("Ctrl+."), this, [this] { current()->stop(); });
     view->addAction(tr("Reload Page"), keys("Ctrl+R"), this, [this] { current()->reload(false); });
@@ -608,11 +630,11 @@ void BrowserWindow::adopt(WebTab* tab, bool behind)
         QString title = tab->title();
         const bool start = m_atStart.contains(tab);
         if (start)
-            title = Layout::current().start == Layout::Favorites ? tr("Favorites") : tr("Top Sites");
+            title = StartPage::title();
         else if (title.isEmpty() || title == QLatin1String("about:blank"))
             title = tr("Untitled");
         m_tabStrip->setTab(at, title, start ? QIcon() : tab->icon());
-        if (tab == current())
+        if (tab == current() && !overviewShown())
         {
             setTitle(m_private ? tr("%1 (Private)").arg(title) : title);
             m_address->setIcon(tab->icon());
@@ -633,7 +655,15 @@ void BrowserWindow::adopt(WebTab* tab, bool behind)
             updateNavigation();
     });
     connect(tab, &WebTab::loadingChanged, this, [this, tab] {
-        if (!tab->loading() && !m_private && !tab->showsNotice())
+        if (!tab->loading() && Layout::current().joinedField && !tab->showsNotice() && !tab->showsReader())
+            tab->findArticle([this, tab = QPointer<WebTab>(tab), url = tab->url()](bool any) {
+                if (!tab || !any || tab->url() != url)
+                    return;
+                m_articles.insert(tab, url);
+                if (tab == current())
+                    updateNavigation();
+            });
+        if (!tab->loading() && !m_private && !tab->showsNotice() && !tab->showsReader())
         {
             Library::instance().addVisit(tab->url(), tab->title());
             Icons::keep(tab->url(), tab->icon());
@@ -685,10 +715,12 @@ void BrowserWindow::adopt(WebTab* tab, bool behind)
         }
     });
 
-    if (behind && m_current >= 0)
-        updateBars();
-    else
+    if (!behind || m_current < 0)
         select(i);
+    else if (overviewShown())
+        showOverview(false);
+    else
+        updateBars();
 }
 
 void BrowserWindow::select(int i)
@@ -744,13 +776,14 @@ void BrowserWindow::closeTab(int i)
     }
     m_tabStrip->removeTab(i);
     m_atStart.remove(tab);
+    m_articles.remove(tab);
     tab->disconnect(this);
     m_pages->removeWidget(tab->widget());
     tab->deleteLater();
     if (i < m_current || m_current >= m_tabs.size())
         --m_current;
     rememberSession();
-    showCurrent();
+    overviewShown() ? showOverview(false) : showCurrent();
 }
 
 void BrowserWindow::back()
@@ -770,15 +803,22 @@ void BrowserWindow::updateNavigation()
 {
     WebTab* tab = current();
     m_address->setNotice(tab->showsNotice());
+    m_address->setReader(
+        tab->showsReader() ? AddressField::Shown
+        : m_articles.contains(tab) && m_articles.value(tab) == tab->url() && !m_atStart.contains(tab) && !tab->loading()
+            ? AddressField::Article
+            : AddressField::NoArticle);
     m_address->setUnproven(tab->isUnproven());
-    m_address->setUrl(m_atStart.contains(tab) ? QUrl() : tab->url());
+    m_address->setUrl(m_atStart.contains(tab) || overviewShown() ? QUrl() : tab->url());
     m_address->setProgress(tab->loading(), tab->progress());
     // From the start page, back is the page it was called up over.
-    const bool back = m_atStart.contains(tab) ? !Address::display(tab->url()).isEmpty() : tab->canGoBack();
+    const bool back =
+        !overviewShown() && (m_atStart.contains(tab) ? !Address::display(tab->url()).isEmpty() : tab->canGoBack());
+    const bool forward = !overviewShown() && tab->canGoForward();
     m_steps->setSegmentEnabled(0, back);
-    m_steps->setSegmentEnabled(1, tab->canGoForward());
+    m_steps->setSegmentEnabled(1, forward);
     m_back->setEnabled(back);
-    m_forward->setEnabled(tab->canGoForward());
+    m_forward->setEnabled(forward);
     updateBlocking();
 }
 
@@ -800,39 +840,149 @@ void BrowserWindow::updateBars()
     m_barsWereFull = m_pageFullScreen;
     Slide::bar(
         m_bookmarks, !m_pageFullScreen && Settings::on("BookmarksBar"), m_bookmarks->sizeHint().height(), atOnce);
-    const bool strip = m_tabs.size() > 1 || Settings::on("AlwaysShowTabs");
-    Slide::bar(m_tabStrip, !m_pageFullScreen && strip, m_tabStrip->sizeHint().height(), atOnce);
+    // The row of all tabs takes the place of the tab bar.
+    const bool strip = (m_tabs.size() > 1 || Settings::on("AlwaysShowTabs")) && m_pages->currentWidget() != m_row;
+    const bool row = m_pages->currentWidget() == m_row;
+    Slide::bar(m_tabStrip, !m_pageFullScreen && strip, m_tabStrip->sizeHint().height(),
+        atOnce || row != m_barsWereRow); // its tabs turn into the row's, and back
+    m_barsWereRow = row;
     m_corner->setVisible(Layout::current().cornerPlus && !strip);
-    m_drawer->slide(!m_pageFullScreen && Settings::on("Sidebar"), Settings::number("SidebarWidth"), atOnce);
+    m_bookmarks->setSingleTab(!strip);
+    titleBar()->update();
+    m_drawer->slide(!m_pageFullScreen && Settings::on("Sidebar"), Settings::number("SidebarWidth"), atOnce || row);
+}
+
+// The window as it's seen. The page isn't part of it: it lies below, under a hole.
+void BrowserWindow::draw(QPainter& p)
+{
+    QPixmap over((size() * p.transform().m11()).expandedTo({1, 1}));
+    over.fill(Qt::transparent);
+    {
+        QPainter q(&over);
+        q.scale(over.width() / double(width()), over.height() / double(height()));
+        render(&q, QPoint(), QRegion(), QWidget::DrawChildren);
+    }
+    if (m_pages->currentWidget() == current()->widget())
+        p.drawImage(QRect(m_pages->mapTo(this, QPoint()), m_pages->size()), current()->picture());
+    p.drawPixmap(rect(), over);
+}
+
+TabOverview* BrowserWindow::overview() const
+{
+    return Layout::current().pagesInRow ? m_row : m_grid;
+}
+
+bool BrowserWindow::overviewShown() const
+{
+    return m_pages->currentWidget() == overview();
+}
+
+void BrowserWindow::toggleOverview()
+{
+    overviewShown() ? overview()->leave() : showOverview();
 }
 
 void BrowserWindow::showOverview(bool zoom)
 {
+    QPixmap start; // every tab at the start page shows the same one
+    if (!m_atStart.isEmpty())
+    {
+        m_start->resize(m_pages->size());
+        start = m_start->grab();
+    }
     QList<TabOverview::Page> pages;
+    const bool bar = m_tabStrip->isVisible();
+    const QPoint barAt(m_tabStrip->mapTo(this, QPoint()).x() - m_pages->mapTo(this, QPoint()).x(), 0);
     for (int i = 0; i < m_tabs.size(); ++i)
     {
         WebTab* tab = m_tabs[i];
-        const bool start = m_atStart.contains(tab);
-        const QPixmap picture = start ? (m_pages->currentWidget() == m_start ? m_start->grab() : QPixmap())
-                                      : QPixmap::fromImage(tab->picture());
-        pages << TabOverview::Page{start                    ? tr("Favorites")
+        const bool atStart = m_atStart.contains(tab);
+        pages << TabOverview::Page{atStart                  ? StartPage::title()
                                    : tab->title().isEmpty() ? tr("Untitled")
                                                             : tab->title(),
-            tab->icon(), picture};
+            tab->icon(),
+            [start = atStart ? start : QPixmap(), atStart, tab = QPointer<WebTab>(tab)] {
+            return atStart || !tab ? start : QPixmap::fromImage(tab->picture());
+        }, atStart ? QString() : Address::display(tab->url()),
+            bar ? QRectF(m_tabStrip->tabRect(i).translated(barAt)) : QRectF()};
     }
-    m_pages->setCurrentWidget(m_overview);
-    m_overview->setPages(pages, m_current);
+    overview()->setPages(pages, m_current);
+    m_pages->setCurrentWidget(overview());
     if (zoom)
-        m_overview->zoomOut();
-    m_overview->setFocus();
+        overview()->zoomOut();
+    overview()->setFocus();
+    showHover(QString());
+    setTitle(QApplication::applicationDisplayName());
+    m_address->reset();
+    m_address->setIcon({});
+    updateNavigation();
+    updateBars();
+}
+
+// Menus have none otherwise.
+static void showIcons(const QMenu& menu)
+{
+    for (QAction* a : menu.actions())
+        a->setIconVisibleInMenu(true);
+}
+
+void BrowserWindow::fillAddMenu(QMenu& menu)
+{
+    // There's nothing to add on the start page and among all tabs.
+    const bool page = m_pages->currentWidget() == current()->widget() && !Address::display(current()->url()).isEmpty();
+    const QIcon book = Pictures::icon(QStringLiteral("AddBookmarkMenuItemIcon"));
+    const QColor ink = Theme::c().menuText;
+    menu.addAction(
+            Artwork::icon(Artwork::glasses(), ink), tr("Add to Reading List"), this, &BrowserWindow::addToReadingList)
+        ->setEnabled(page);
+    menu.addAction(book.isNull() ? Artwork::icon(Artwork::book(), ink) : book, tr("Add Bookmark"), this,
+            &BrowserWindow::addBookmark)
+        ->setEnabled(page);
+    showIcons(menu);
+}
+
+void BrowserWindow::fillShareMenu(QMenu& menu)
+{
+    fillAddMenu(menu);
+    const bool page = menu.actions().first()->isEnabled();
+    menu.addAction(QIcon::fromTheme(QStringLiteral("internet-mail"), QIcon::fromTheme(QStringLiteral("mail-client"))),
+            tr("Email This Page"), this, &BrowserWindow::emailPage)
+        ->setEnabled(page);
+    // These only open the site, which asks before it posts anything.
+    const auto site = [&](const QString& name, const QString& home, const QString& form) {
+        menu.addAction(Icons::small(QUrl(home)), name, this, [this, form] {
+            const auto encoded = [](const QString& s) { return QString::fromLatin1(QUrl::toPercentEncoding(s)); };
+            openTab(QUrl(form.arg(encoded(current()->url().toString(QUrl::FullyEncoded)), encoded(current()->title())),
+                QUrl::StrictMode));
+        })->setEnabled(page);
+    };
+    site(tr("Twitter"), QStringLiteral("https://twitter.com/"),
+        QStringLiteral("https://twitter.com/intent/tweet?url=%1&text=%2"));
+    site(tr("Facebook"), QStringLiteral("https://www.facebook.com/"),
+        QStringLiteral("https://www.facebook.com/sharer/sharer.php?u=%1&t=%2"));
+    menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy Link"), this, [this] {
+        QApplication::clipboard()->setText(current()->url().toString(QUrl::FullyEncoded));
+    })->setEnabled(page);
+    showIcons(menu);
 }
 
 void BrowserWindow::addToReadingList()
 {
     const QUrl url = current()->url();
-    if (!Address::display(url).isEmpty())
-        Library::instance().addToReadingList(
-            {current()->title().isEmpty() ? Address::site(url) : current()->title(), url, {}});
+    if (m_pages->currentWidget() != current()->widget() || Address::display(url).isEmpty())
+        return;
+    Library::instance().addToReadingList(
+        {current()->title().isEmpty() ? Address::site(url) : current()->title(), url, {}});
+    // Its glasses jump to where the list is.
+    const bool bar = Layout::current().barButtons && m_bookmarks->isVisible();
+    QWidget* there = bar ? static_cast<QWidget*>(m_bookmarks) : m_sidebarButton;
+    if (!there->isVisible())
+        return;
+    const QRect to = bar ? m_bookmarks->sidebarRect() : m_sidebarButton->rect();
+    QWidget* from = m_share->isVisible() ? static_cast<QWidget*>(m_share) : m_address;
+    Slide::jump(this, Artwork::icon(Artwork::glasses(), Theme::c().titleText),
+        from->mapTo(this, QPoint(qMin(from->width(), from->height()) / 2, from->height() / 2)),
+        there->mapTo(this, to.center()));
 }
 
 // --- The last session ---------------------------------------------------------------
@@ -916,7 +1066,7 @@ void BrowserWindow::go(const QUrl& url)
 {
     m_address->reset();
     current()->load(url);
-    if (m_atStart.remove(current()))
+    if (m_atStart.remove(current()) || overviewShown())
         showCurrent();
     current()->widget()->setFocus();
 }

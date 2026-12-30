@@ -29,5 +29,5 @@ bool isOpen(const QUrl& url);
 // Whether it's worth trying https instead: a website on the Internet, no machine
 // on the desk.
 bool couldBeSecure(const QUrl& url);
-QString site(const QUrl& url);
+QString site(const QUrl& url); // the same with and without "www."
 } // namespace Address

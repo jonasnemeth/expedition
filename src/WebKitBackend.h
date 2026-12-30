@@ -102,7 +102,14 @@ class WebKitTab : public WebTab
     void answerNotice(const QUrl& pressed);
     bool showsNotice() const override { return m_notice; }
     bool isUnproven() const override;
-    void beginPage() { m_notice = std::exchange(m_noticeNext, false); }
+    void beginPage()
+    {
+        m_notice = std::exchange(m_noticeNext, false);
+        m_reader = std::exchange(m_readerNext, false);
+    }
+    void findArticle(const std::function<void(bool any)>& then) override;
+    void setReader(bool on) override;
+    bool showsReader() const override { return m_reader; }
     // Goes back to plain http if https was only our idea. False if it wasn't.
     bool fallBack(const QUrl& failed);
     bool mayRestart(); // after a crash: false if it was the second in a row
@@ -142,6 +149,8 @@ class WebKitTab : public WebTab
     void showNotice(const Notice::Page& page, const QUrl& url);
     QString m_noticeToken;
     bool m_noticeNext = false;
+    bool m_readerNext = false;
+    bool m_reader = false;
     bool m_notice = false;
     QUrl m_plain; // what was asked for, while its https address is tried
     QUrl m_noticeFor;

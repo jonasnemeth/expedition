@@ -5,7 +5,15 @@
 static Layout mountainLion()
 {
     Layout l;
-    l.toolbar = {Layout::Steps, Layout::Share, Layout::NewTab, Layout::Address, Layout::Downloads};
+    l.toolbar = {Layout::Steps, Layout::Share, Layout::Address, Layout::Downloads};
+    l.joinedField = true;
+    l.engineInField = true;
+    l.alwaysDownloads = true;
+    l.seamlessBars = true;
+    l.barTabButtons = true;
+    l.pagesInRow = true;
+    l.classicPanes = true;
+    l.classicErrors = true;
     l.barButtons = true;
     l.start = Layout::Wall;
     return l;
@@ -15,6 +23,7 @@ static Layout mavericks()
 {
     Layout l = mountainLion();
     l.progressLine = true;
+    l.greySidebar = true;
     l.start = Layout::Sheet;
     return l;
 }

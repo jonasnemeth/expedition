@@ -23,6 +23,9 @@ class StartPage : public QWidget
     Q_OBJECT
   public:
     explicit StartPage(QWidget* parent = nullptr);
+    static QString title();
+    // The grey that Top Sites and the row of all tabs lie on.
+    static void paintGround(QPainter& p, const QRect& r);
 
   signals:
     void opened(const QUrl& url, bool newTab);

@@ -30,6 +30,7 @@ class Preferences : public Aqua::Panel
     QWidget* securityPane();
     QWidget* privacyPane();
     QWidget* websitesPane();
+    QWidget* notificationsPane();
     QWidget* extensionsPane();
     QWidget* advancedPane();
 

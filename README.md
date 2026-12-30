@@ -2,7 +2,7 @@
 
 A web browser for Linux that looks and works like the ones on classic Macs. Pages are shown by WebKit.
 
-![Expedition with its start page](docs/start-page.png)
+![All tabs at once, in the Mavericks design](docs/tabs.png)
 
 It started as one of the classic apps for [Darwinism](https://github.com/2Epik4u/darwinism) and [Mavernix](https://github.com/Mavernix/mavernix), and wears the design set there: Mountain Lion, Mavericks or Mojave, each with its own toolbar and start page. It runs on other desktops too.
 
@@ -10,8 +10,10 @@ This is an early version. Expect rough edges.
 
 ## What it can do
 
-- Tabs, an overview of all tabs, bookmarks with folders, a reading list, history, downloads, private windows
+- Tabs, and all of them at once as large pages to swipe or drag through (small ones in rows in the Mojave design)
+- Bookmarks with folders, a reading list, history, downloads, private windows
 - A content blocker that uses the filter lists of uBlock Origin, EasyList and EasyPrivacy, with a switch for each website
+- A Reader that shows an article by itself (in the Mavericks and Mountain Lion designs)
 - Warnings before fraudulent websites and bad certificates, HTTPS wherever a website offers it, and a lockdown mode
 - Scrolls as far as Firefox does, with the wheel and the touchpad, or at a speed of your choice
 - Tabs that sleep when they haven't been used for a while
@@ -47,6 +49,17 @@ Run `build.sh` without `sudo`: it installs into `~/.local`. Then start Expeditio
 
 Other distributions need WebKitGTK for GTK 3 (`webkit2gtk-4.1`), Qt 6.4 or newer with its private headers, and Wayland's client library.
 
+## Safari's own pictures
+
+If you have an installer of OS X Mavericks or macOS Mojave, Expedition can wear the tabs, buttons and icons Safari had there. On Darwinism and Mavernix it takes them from your theme, if the Theme Installer made it with Safari's pictures. Anywhere else, or with an older theme:
+
+```sh
+./artwork.py "/path/to/Install OS X Mavericks.app"
+./artwork.py "/path/to/Install macOS Mojave.app"
+```
+
+Disk images of them work as well. It takes the pictures out of your own copy and keeps them on your computer, in `~/.local/share/Darwinism/Expedition/Artwork`. Those from Mavericks show with the Mavericks and Mountain Lion designs, those from Mojave with Mojave's. `./artwork.py remove` goes back to Expedition's own drawings. It needs `7zip`, `cpio` and `poppler-utils` (`poppler` on Arch), and for Mojave also `python3-pillow` (`python-pillow`) and 12 GB of free space while it works.
+
 ## Good to know
 
 - The content blocker is on from the start. It fetches its lists from `ublockorigin.github.io` every four days. Preferences, Extensions turns it off.
@@ -67,7 +80,9 @@ The tests: `cmake -B build -DBUILD_EXPEDITION_TESTS=ON && cmake --build build &&
 
 ## Credits
 
-- The Aqua library in `aqua/` is from [Darwinism](https://github.com/2Epik4u/darwinism) (commit 1cd8c01), where [TJdownchurch](https://github.com/TJdownchurch) made it together with the classic apps. Here it also finds an app's artwork in the theme.
+- The Aqua library in `aqua/` is from [Darwinism](https://github.com/2Epik4u/darwinism) (commit 1cd8c01), where [TJdownchurch](https://github.com/TJdownchurch) made it together with the classic apps. Here it also finds an app's artwork in the theme, and its menus and full screen arrows look a little different.
+- The Reader finds articles with Mozilla's [Readability](https://github.com/mozilla/readability) 0.6.0, in `third_party/readability/`, under the Apache License 2.0.
+- `tools/` reads Mojave's picture catalogs. It is from Darwinism's Theme Installer; `apple_lzfse.py` is a port of Apple's [lzfse](https://github.com/lzfse/lzfse) and keeps its BSD license.
 - The browser was written with help from Claude.
 
 ## License

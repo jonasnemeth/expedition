@@ -1,3 +1,4 @@
+#include "Backdrop.h"
 #include "Address.h"
 #include "Blocker.h"
 #include "BrowserWindow.h"
@@ -54,6 +55,7 @@ int main(int argc, char** argv)
     QApplication::setApplicationDisplayName(
         Aqua::Theme::appDisplayName(QStringLiteral("darwinism-expedition"), QStringLiteral("Expedition")));
     Aqua::install();
+    Backdrop::forMenus();
     QApplication::setWindowIcon(Aqua::appIcon({QStringLiteral("web-browser"), QStringLiteral("internet-web-browser")}));
 
     const QStringList arguments = readArguments();
@@ -67,10 +69,8 @@ int main(int argc, char** argv)
     QFile::setPermissions(data, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
 
     WebEngine* engine = WebEngine::create(nullptr);
-    QObject::connect(engine, &WebEngine::downloadStarted, &app, [](Download* d) {
-        DownloadsPanel::instance()->add(d);
-        DownloadsPanel::instance()->show();
-    });
+    QObject::connect(
+        engine, &WebEngine::downloadStarted, &app, [](Download* d) { DownloadsPanel::instance()->add(d); });
 
     QObject::connect(&Settings::instance(), &Settings::changed, engine, [engine] {
         engine->applySettings();

@@ -180,6 +180,8 @@ void DirectSurface::show()
     wl_surface* parent = surfaceOf(m_host);
     if (m_part && parent == m_parent)
     {
+        // Another page's may still be there, on its way out.
+        wl_subsurface_place_below(m_part, parent);
         place();
         return;
     }

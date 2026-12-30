@@ -1,5 +1,7 @@
 #include "Library.h"
 
+#include "Address.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -302,8 +304,8 @@ QList<Bookmark> Library::topSites(int limit, const QStringList& hiddenHosts) con
     QList<Site> sites;
     for (const Visit& v : m_history)
     {
-        const QString host = v.url.host();
-        if (hiddenHosts.contains(host))
+        const QString host = Address::site(v.url);
+        if (hiddenHosts.contains(host) || hiddenHosts.contains(v.url.host()))
             continue;
         const auto known = places.constFind(host);
         if (known == places.constEnd())

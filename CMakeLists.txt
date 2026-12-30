@@ -4,6 +4,7 @@ project(expedition VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network PrintSupport)
 find_package(Qt6 QUIET COMPONENTS DBus GuiPrivate Multimedia Svg)
@@ -39,6 +40,7 @@ add_executable(darwinism-expedition
     src/AddressField.cpp
     src/Artwork.cpp
     src/Blocker.cpp
+    src/Backdrop.cpp
     src/BrowserWindow.cpp
     src/Danger.cpp
     src/FilterRules.cpp
@@ -49,14 +51,18 @@ add_executable(darwinism-expedition
     src/Library.cpp
     src/Notice.cpp
     src/Panels.cpp
+    src/Pictures.cpp
     src/Preferences.cpp
     src/Prompt.cpp
+    src/Reader.cpp
     src/Settings.cpp
     src/Sidebar.cpp
     src/Slide.cpp
     src/StartPage.cpp
     src/Strips.cpp
+    src/TabGrid.cpp
     src/TabOverview.cpp
+    src/TabRow.cpp
     src/WebEngine.cpp)
 target_compile_definitions(darwinism-expedition PRIVATE QT_NO_CAST_FROM_ASCII DARWINISM_APPS_VERSION="${PROJECT_VERSION}")
 target_compile_options(darwinism-expedition PRIVATE -Wall -Wextra)
@@ -65,6 +71,8 @@ set_target_properties(darwinism-expedition PROPERTIES POSITION_INDEPENDENT_CODE 
 target_compile_options(darwinism-expedition PRIVATE -fstack-protector-strong $<$<CONFIG:Release>:-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2>)
 target_link_options(darwinism-expedition PRIVATE -pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 target_link_libraries(darwinism-expedition PRIVATE darwinism-aqua Qt6::PrintSupport)
+qt_add_resources(darwinism-expedition reader PREFIX /reader BASE third_party/readability
+    FILES third_party/readability/Readability.js third_party/readability/Readability-readerable.js)
 if(EXPEDITION_WEBKIT)
     target_sources(darwinism-expedition PRIVATE src/DirectSurface.cpp src/WebKitBackend.cpp src/WebKitView.cpp)
     target_compile_definitions(darwinism-expedition PRIVATE HAVE_WEBKIT)

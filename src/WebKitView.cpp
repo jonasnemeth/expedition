@@ -16,6 +16,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPointer>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTimerEvent>
 #include <cmath>
@@ -25,6 +26,7 @@ static constexpr char scaleKey[] = "expedition-scale";
 static constexpr char paintingKey[] = "expedition-painting";
 static constexpr char shapeKey[] = "expedition-shape";
 static constexpr char viewKey[] = "expedition-view";
+static constexpr int awayMs = 400; // after what slides or zooms in its place
 
 // A window that's never on screen has no scale, so on a dense screen pages would
 // be drawn at half the pixels. WebKit asks GTK here; for our views, and only
@@ -286,6 +288,9 @@ WebKitView::WebKitView(WebKitWebView* web, QWidget* parent) : QWidget(parent), m
     setMouseTracking(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_InputMethodEnabled);
+    m_awayTimer.setSingleShot(true);
+    m_awayTimer.setInterval(awayMs);
+    connect(&m_awayTimer, &QTimer::timeout, this, &WebKitView::putAway);
     m_window = DirectSurface::available() ? gtk_window_new(GTK_WINDOW_TOPLEVEL) : gtk_offscreen_window_new();
     g_object_set_data(G_OBJECT(web), viewKey, static_cast<QWidget*>(this));
     gtk_container_add(GTK_CONTAINER(m_window), GTK_WIDGET(web));
@@ -308,6 +313,7 @@ WebKitView::~WebKitView()
 {
     g_signal_handlers_disconnect_by_data(m_web, static_cast<QWidget*>(this));
     g_object_set_data(G_OBJECT(m_web), viewKey, nullptr);
+    m_awayTimer.stop();
     m_direct.reset();
     gtk_widget_destroy(m_window);
 }
@@ -367,11 +373,11 @@ void WebKitView::moveEvent(QMoveEvent*)
 QImage WebKitView::picture()
 {
     if (!m_direct || !gtk_widget_get_mapped(GTK_WIDGET(m_web)))
-        return m_picture;
+        return m_picture.isNull() ? QImage::fromData(m_kept, "JPG") : m_picture;
     const int scale = gtk_widget_get_scale_factor(GTK_WIDGET(m_web));
     QImage out(size() * scale, QImage::Format_RGB32);
     if (out.isNull())
-        return m_picture;
+        return {};
     out.fill(Qt::white);
     cairo_surface_t* surface = cairo_image_surface_create_for_data(
         out.bits(), CAIRO_FORMAT_RGB24, out.width(), out.height(), int(out.bytesPerLine()));
@@ -386,6 +392,7 @@ QImage WebKitView::picture()
 void WebKitView::showEvent(QShowEvent*)
 {
     fit();
+    m_awayTimer.stop();
     if (m_direct)
         m_direct->show();
     else
@@ -399,18 +406,44 @@ void WebKitView::hideEvent(QHideEvent*)
     // Pages in tabs behind notice that they're hidden, and rest.
     if (m_direct)
     {
-        // Once hidden there's nothing to take a picture of; the small one is for
-        // the overview of all tabs.
-        static constexpr int keptWidth = 800;
-        const QImage now = picture();
-        m_picture = now.width() > keptWidth ? now.scaledToWidth(keptWidth, Qt::SmoothTransformation) : now;
-        m_direct->hide();
+        // It lies below the window: until that has drawn what comes instead, there
+        // would be a hole.
+        window()->isVisible() ? m_awayTimer.start() : putAway();
     }
     else
     {
         gtk_widget_hide(m_window);
     }
     emit hidden();
+}
+
+// Once hidden there's nothing to take a picture of; the small one is for the overview
+// of all tabs, and packed, as there may be many. That takes a while, so it's done
+// beside.
+void WebKitView::putAway()
+{
+    static constexpr int keptWidth = 1200;
+    static constexpr int quality = 88;
+    const QImage now = picture();
+    m_direct->hide();
+    if (now.isNull())
+        return;
+    m_picture = now; // until it's packed
+    QThreadPool::globalInstance()->start([now, view = QPointer<WebKitView>(this)] {
+        QByteArray kept;
+        QBuffer packed(&kept);
+        packed.open(QIODevice::WriteOnly);
+        (now.width() > keptWidth ? now.scaledToWidth(keptWidth, Qt::SmoothTransformation) : now)
+            .save(&packed, "JPG", quality);
+        QMetaObject::invokeMethod(qApp, [now, kept, view] {
+            if (!view)
+                return;
+            view->m_kept = kept;
+            // Unless there's a newer one by now.
+            if (view->m_picture.cacheKey() == now.cacheKey())
+                view->m_picture = {};
+        });
+    });
 }
 
 bool WebKitView::event(QEvent* e)

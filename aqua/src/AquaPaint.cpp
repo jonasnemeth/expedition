@@ -380,8 +380,40 @@ void trafficLight(QPainter &p, const QRectF &r, int which, bool active, bool hov
     p.restore();
 }
 
+// Two broad arrows cut into the title bar, the way Mountain Lion and Mavericks have them.
+static void cutFullscreenArrows(QPainter &p, const QRectF &r, bool pressed)
+{
+    QPainterPath head(QPointF(7.4, 0));
+    head.lineTo(15, 0);
+    head.lineTo(15, 7.6);
+    head.closeSubpath();
+    QPainterPath shaft(QPointF(12, 3));
+    shaft.lineTo(9.7, 5.3);
+    QPainterPathStroker broad;
+    broad.setWidth(4.2);
+    broad.setCapStyle(Qt::RoundCap);
+    const QPainterPath one = head.united(broad.createStroke(shaft));
+    QPainterPath both = one;
+    both.addPath(QTransform().translate(15, 15).rotate(180).map(one));
+    both.translate(qRound(r.left()), qRound(r.top()));
+
+    const bool dark = Theme::dark();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.fillPath(both.translated(0, 1), dark ? QColor(0, 0, 0, 90) : QColor(255, 255, 255, 130));
+    const int darker = pressed ? 45 : 0;
+    p.fillPath(both, dark ? QColor(170 - darker, 170 - darker, 172 - darker) : QColor(150 - darker, 150 - darker, 150 - darker));
+    if (!dark)
+        p.fillPath(both.subtracted(both.translated(0, 0.8)), QColor(92 - darker, 92 - darker, 92 - darker));
+    p.restore();
+}
+
 void fullscreenButton(QPainter &p, const QRectF &r, bool pressed)
 {
+    if (Theme::mavericks() || Theme::mountainLion()) {
+        cutFullscreenArrows(p, r, pressed);
+        return;
+    }
     const QIcon icon = captionIcon(Theme::dark() ? QStringLiteral("dark/fullscreen") : QStringLiteral("fullscreen"));
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);

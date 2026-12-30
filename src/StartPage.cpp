@@ -7,6 +7,7 @@
 #include "Icons.h"
 #include "Layout.h"
 #include "Library.h"
+#include "Pictures.h"
 #include "Settings.h"
 
 #include <QContextMenuEvent>
@@ -24,12 +25,23 @@
 
 using namespace Aqua;
 
-static constexpr QSize thumbnailSize(560, 350);
+static constexpr QSize thumbnailSize(560, 400);
 static constexpr int thumbnailDays = 2;
-static constexpr int columns = 4;
-static constexpr int rows = 3;
 static constexpr int zoomMs = 180;
-static constexpr double cardShape = 1.6; // width to height
+
+// The grid of Top Sites: 3 by 2, 4 by 3 or 6 by 4.
+static int columnCount()
+{
+    const int sites = Settings::number("TopSites");
+    return sites <= 6 ? 3 : sites <= 12 ? 4 : 6;
+}
+static int rowCount()
+{
+    return columnCount() == 6 ? 4 : columnCount() - 1;
+}
+static constexpr double wallShape = 1.6; // a page's width to its height
+static constexpr double sheetShape = 1.4;
+static constexpr int sheetTitle = 44; // the room for it
 static constexpr int iconSize = 64;
 static constexpr int iconStep = 126;
 static constexpr int iconRow = 99;
@@ -61,7 +73,7 @@ void Thumbnails::save(const QUrl& url, const QImage& page)
         return;
     QImage top = page;
     top.setDevicePixelRatio(1);
-    top = top.copy(0, 0, top.width(), qMin(top.height(), int(top.width() / cardShape)))
+    top = top.copy(0, 0, top.width(), qMin(top.height(), int(top.width() / sheetShape)))
               .scaled(thumbnailSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
     QDir().mkpath(thumbnailFolder());
     const QString path = thumbnailPath(url);
@@ -111,6 +123,7 @@ StartPage::StartPage(QWidget* parent) : QWidget(parent)
 
 void StartPage::refill()
 {
+    const int columns = columnCount(), rows = rowCount();
     m_stale = false;
     m_zoom.stop();
     m_zoomed = -1;
@@ -126,7 +139,7 @@ void StartPage::refill()
         for (const QString& folder : Library::instance().folders())
             m_cards << Card{folder, {}, {}, true, true, folder};
     const QStringList hidden = Settings::instance().value("HiddenSites").toStringList();
-    for (const Bookmark& b : Library::instance().topSites(favorites ? 2 * columns : columns * rows, hidden))
+    for (const Bookmark& b : Library::instance().topSites(favorites ? 8 : columns * rows, hidden))
         m_cards << Card{b.title.isEmpty() ? Address::site(b.url) : b.title, b.url, {}, favorites, false, {}};
     // Until enough sites were visited, the bookmarks take the places left.
     if (!favorites)
@@ -134,10 +147,10 @@ void StartPage::refill()
         {
             if (m_cards.size() == columns * rows)
                 break;
-            const QString host = b.url.host();
-            const bool there =
-                std::any_of(m_cards.cbegin(), m_cards.cend(), [&host](const Card& c) { return c.url.host() == host; });
-            if (!there && !hidden.contains(host))
+            const QString site = Address::site(b.url);
+            const bool there = std::any_of(
+                m_cards.cbegin(), m_cards.cend(), [&site](const Card& c) { return Address::site(c.url) == site; });
+            if (!there && !hidden.contains(site) && !hidden.contains(b.url.host()))
                 m_cards << Card{b.title, b.url, {}, false, false, {}};
         }
     arrange();
@@ -159,6 +172,7 @@ void StartPage::fetchIcons()
 
 void StartPage::arrange()
 {
+    const int columns = columnCount(), rows = rowCount();
     m_headings.clear();
     if (Layout::current().start == Layout::Favorites)
     {
@@ -190,15 +204,16 @@ void StartPage::arrange()
     }
 
     const bool wall = Layout::current().start == Layout::Wall;
-    const double gap = wall ? 14 : 28;
-    const double under = wall ? 0 : 24; // the title below a page
-    const double roomX = width() * (wall ? 0.80 : 0.86), roomY = height() * (wall ? 0.72 : 0.90);
+    const double gap = wall ? 14 : 22;
+    const double under = wall ? 0 : 20; // the title below a page
+    const double roomX = width() * (wall ? 0.80 : 0.92), roomY = wall ? height() * 0.72 : height() - sheetTitle - 18;
+    const double cardShape = wall ? wallShape : sheetShape;
     double w = (roomX - (columns - 1) * gap) / columns;
     w = qMin(w, ((roomY - rows * under - (rows - 1) * gap) / rows) * cardShape);
     w = qBound(60.0, w, 300.0);
     const double h = w / cardShape;
     const double totalW = columns * w + (columns - 1) * gap, totalH = rows * (h + under) + (rows - 1) * gap;
-    const QPointF middle(width() / 2.0, height() * (wall ? 0.46 : 0.5));
+    const QPointF middle(width() / 2.0, wall ? height() * 0.46 : sheetTitle + totalH / 2);
     // The wall bends towards the viewer at its ends: there, everything is larger.
     auto bent = [&](double x, double y) {
         const double u = (x - middle.x()) / (totalW / 2);
@@ -250,10 +265,18 @@ QPixmap StartPage::picture(const Card& card, const QSize& size)
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QRectF all(QPointF(0, 0), size);
     const QPixmap page = card.icon ? QPixmap() : Thumbnails::load(card.url);
+    // For a page not seen yet Safari shows a compass.
+    const bool compass =
+        !card.icon && page.isNull() && Pictures::draw(p, QStringLiteral("SnapshotPlaceholderGradient"), all);
     const QPixmap own = card.folder.isEmpty() && page.isNull() ? Icons::best(card.url) : QPixmap();
     if (!card.folder.isEmpty())
     {
         paintFolder(p, all, card.folder);
+    }
+    else if (compass)
+    {
+        const double edge = all.height() * 0.1; // the ring reaches the picture's border
+        Pictures::centre(p, QStringLiteral("SnapshotPlaceholderCompass"), all.adjusted(0, edge, 0, -edge));
     }
     else if (!card.icon && own.width() >= 57)
     {
@@ -281,7 +304,10 @@ QPixmap StartPage::picture(const Card& card, const QSize& size)
     }
     else if (!page.isNull())
     {
-        p.drawPixmap(all, page, QRectF(page.rect()));
+        // Its top, as much of it as fits the shape.
+        const double tall = qMin(double(page.height()), page.width() * all.height() / all.width());
+        const double wide = tall * all.width() / all.height();
+        p.drawPixmap(all, page, QRectF((page.width() - wide) / 2, 0, wide, tall));
     }
     else
     {
@@ -337,6 +363,7 @@ static QPainterPath outline(const QPolygonF& shape)
 
 void StartPage::paintWall(QPainter& p)
 {
+    const int columns = columnCount();
     QRadialGradient back(QPointF(width() / 2.0, height() * 0.95), qMax(width(), height()) * 0.8);
     back.setColorAt(0, QColor(74, 74, 78));
     back.setColorAt(0.5, QColor(30, 30, 32));
@@ -345,7 +372,7 @@ void StartPage::paintWall(QPainter& p)
     for (int i = 0; i < m_cards.size(); ++i)
     {
         const Card& c = m_cards[i];
-        const QSize size(int(c.shape.boundingRect().width()), int(c.shape.boundingRect().width() / cardShape));
+        const QSize size(int(c.shape.boundingRect().width()), int(c.shape.boundingRect().width() / wallShape));
         const QPixmap page = picture(c, size);
         const QPolygonF flat{
             QPointF(0, 0), QPointF(size.width(), 0), QPointF(size.width(), size.height()), QPointF(0, size.height())};
@@ -394,11 +421,25 @@ void StartPage::paintWall(QPainter& p)
     }
 }
 
-void StartPage::paintSheet(QPainter& p)
+QString StartPage::title()
+{
+    return Layout::current().start == Layout::Favorites ? tr("Favorites") : tr("Top Sites");
+}
+
+void StartPage::paintGround(QPainter& p, const QRect& r)
 {
     const bool dark = Theme::dark();
-    p.fillRect(rect(), dark ? QColor(44, 44, 46) : QColor(236, 236, 236));
-    p.setFont(Theme::font(11));
+    Paint::vgradient(
+        p, r, dark ? QColor(44, 45, 48) : QColor(108, 109, 115), dark ? QColor(54, 55, 58) : QColor(130, 131, 135));
+}
+
+void StartPage::paintSheet(QPainter& p)
+{
+    paintGround(p, rect());
+    const QColor shadow(0, 0, 0, 100);
+    p.setFont(Theme::font(16, true));
+    Paint::embossText(p, QRectF(0, 8, width(), 26), Qt::AlignCenter, tr("Top Sites"), QColor(Qt::white), shadow);
+    p.setFont(Theme::font(11, true));
     for (int i = 0; i < m_cards.size(); ++i)
     {
         const Card& c = m_cards[i];
@@ -411,9 +452,8 @@ void StartPage::paintSheet(QPainter& p)
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(i == m_hover ? QColor(56, 132, 230) : QColor(0, 0, 0, 90), i == m_hover ? 3 : 1));
         p.drawRect(r);
-        p.setPen(dark ? QColor(215, 215, 215) : QColor(70, 70, 70));
-        p.drawText(QRectF(r.left(), r.bottom() + 5, r.width(), 16), Qt::AlignCenter,
-            p.fontMetrics().elidedText(c.title, Qt::ElideRight, int(r.width())));
+        Paint::embossText(p, QRectF(r.left(), r.bottom() + 3, r.width(), 16), Qt::AlignCenter,
+            p.fontMetrics().elidedText(c.title, Qt::ElideRight, int(r.width())), QColor(Qt::white), shadow);
     }
 }
 
@@ -447,7 +487,7 @@ void StartPage::paintFavorites(QPainter& p)
 void StartPage::paintZoom(QPainter& p)
 {
     const QRectF from = m_cards[m_zoomed].shape.boundingRect();
-    const QRectF to(0, 0, width(), width() / cardShape);
+    const QRectF to(0, 0, width(), width() / (Layout::current().start == Layout::Wall ? wallShape : sheetShape));
     const double part = m_zoom.currentValue().toDouble();
     const QRectF r(
         from.topLeft() + (to.topLeft() - from.topLeft()) * part, from.size() + (to.size() - from.size()) * part);

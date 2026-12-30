@@ -136,6 +136,7 @@ class WebKitTab : public WebTab
         UnblockedNow
     } m_unblocked = Blocked;
     QList<WebKitUserContentFilter*> m_filters; // those in place
+    bool m_scripts = false;                    // the blocker's, in its pages
     // Counts from when the tab went behind. A sleeping tab has no process, only
     // where it had been.
     QTimer m_behind;

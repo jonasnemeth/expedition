@@ -71,6 +71,7 @@ set_target_properties(darwinism-expedition PROPERTIES POSITION_INDEPENDENT_CODE 
 target_compile_options(darwinism-expedition PRIVATE -fstack-protector-strong $<$<CONFIG:Release>:-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2>)
 target_link_options(darwinism-expedition PRIVATE -pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 target_link_libraries(darwinism-expedition PRIVATE darwinism-aqua Qt6::PrintSupport)
+qt_add_resources(darwinism-expedition scripts PREFIX / BASE src FILES src/scripts/youtube.js)
 qt_add_resources(darwinism-expedition reader PREFIX /reader BASE third_party/readability
     FILES third_party/readability/Readability.js third_party/readability/Readability-readerable.js)
 if(EXPEDITION_WEBKIT)

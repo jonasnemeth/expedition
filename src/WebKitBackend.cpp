@@ -1148,17 +1148,37 @@ void WebKitTab::reloadUnblocked()
     webkit_web_view_reload(m_web);
 }
 
+// For what filters can't do, on the sites it's meant for (scripts/youtube.js).
+static WebKitUserScript* blockingScript()
+{
+    static WebKitUserScript* script = [] {
+        QFile file(QStringLiteral(":/scripts/youtube.js"));
+        const QByteArray source = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        const gchar* const sites[] = {
+            "*://*.youtube.com/*", "*://*.youtube-nocookie.com/*", "*://*.youtubekids.com/*", nullptr};
+        return webkit_user_script_new(source.constData(), WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, sites, nullptr);
+    }();
+    return script;
+}
+
 void WebKitTab::applyFilters(bool newPage)
 {
     if (newPage)
         m_unblocked = m_unblocked == UnblockedNext ? UnblockedNow : Blocked;
-    QList<WebKitUserContentFilter*> wanted;
-    if (m_unblocked == Blocked && Settings::on("BlockContent") && !Blocker::allowedOn(url()))
-        wanted = m_engine->filters();
+    const bool block = m_unblocked == Blocked && Settings::on("BlockContent") && !Blocker::allowedOn(url());
+    WebKitUserContentManager* content = webkit_web_view_get_user_content_manager(m_web);
+    if (block != m_scripts)
+    {
+        m_scripts = block;
+        webkit_user_content_manager_remove_all_scripts(content);
+        if (block)
+            webkit_user_content_manager_add_script(content, blockingScript());
+    }
+    const QList<WebKitUserContentFilter*> wanted = block ? m_engine->filters() : QList<WebKitUserContentFilter*>();
     if (wanted == m_filters)
         return;
     m_filters = wanted;
-    WebKitUserContentManager* content = webkit_web_view_get_user_content_manager(m_web);
     webkit_user_content_manager_remove_all_filters(content);
     for (WebKitUserContentFilter* filter : std::as_const(m_filters))
         webkit_user_content_manager_add_filter(content, filter);

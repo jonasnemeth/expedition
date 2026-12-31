@@ -7,6 +7,7 @@
 #include <QByteArray>
 #include <QHash>
 #include <QList>
+#include <QMap>
 #include <QSet>
 #include <QString>
 
@@ -24,6 +25,8 @@ class FilterRules
 
     void read(const QString& list);
     Sets sets() const;
+    // The same for RequestRules, one filter a line.
+    QByteArray lines(int* count = nullptr) const;
 
     static constexpr int mostRules = 140000; // WebKit's own limit is 150000
 
@@ -38,6 +41,13 @@ class FilterRules
         QSet<QString> on;
         QSet<QString> notOn;
     };
+    // Selectors by the places where they apply, named with commas.
+    struct Places
+    {
+        QStringList everywhere;
+        QMap<QString, QStringList> except, only;
+    };
+    Places places() const;
     void readRequest(QString line);
     void readElement(const QString& line, int mark, int markLength, bool exception);
 

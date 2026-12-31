@@ -737,7 +737,7 @@ void BrowserWindow::showCurrent()
 {
     WebTab* tab = current();
     const bool start = m_atStart.contains(tab);
-    m_pages->setCurrentWidget(start ? static_cast<QWidget*>(m_start) : tab->widget());
+    bringUp(start ? static_cast<QWidget*>(m_start) : tab->widget());
     m_tabStrip->setCurrent(m_current);
     showHover(QString());
     if (m_find->isVisible())
@@ -804,7 +804,8 @@ void BrowserWindow::updateNavigation()
     WebTab* tab = current();
     m_address->setNotice(tab->showsNotice());
     m_address->setReader(
-        tab->showsReader() ? AddressField::Shown
+        overviewShown()      ? AddressField::NoArticle
+        : tab->showsReader() ? AddressField::Shown
         : m_articles.contains(tab) && m_articles.value(tab) == tab->url() && !m_atStart.contains(tab) && !tab->loading()
             ? AddressField::Article
             : AddressField::NoArticle);
@@ -867,6 +868,16 @@ void BrowserWindow::draw(QPainter& p)
     p.drawPixmap(rect(), over);
 }
 
+void BrowserWindow::bringUp(QWidget* page)
+{
+    if (page == m_pages->currentWidget())
+        return;
+    for (WebTab* tab : std::as_const(m_tabs))
+        if (tab->widget() == m_pages->currentWidget())
+            tab->aboutToHide();
+    m_pages->setCurrentWidget(page);
+}
+
 TabOverview* BrowserWindow::overview() const
 {
     return Layout::current().pagesInRow ? m_row : m_grid;
@@ -907,7 +918,7 @@ void BrowserWindow::showOverview(bool zoom)
             bar ? QRectF(m_tabStrip->tabRect(i).translated(barAt)) : QRectF()};
     }
     overview()->setPages(pages, m_current);
-    m_pages->setCurrentWidget(overview());
+    bringUp(overview());
     if (zoom)
         overview()->zoomOut();
     overview()->setFocus();
@@ -1002,38 +1013,49 @@ void BrowserWindow::loadLastSession()
         s_lastSession = QJsonDocument::fromJson(f.readAll()).array();
 }
 
+void BrowserWindow::writeSession()
+{
+    QJsonArray windows;
+    for (const BrowserWindow* w : s_windows)
+    {
+        QJsonArray tabs;
+        for (WebTab* tab : w->m_tabs)
+            if (!w->isPrivate() && !w->m_atStart.contains(tab) && !Address::display(tab->url()).isEmpty())
+                tabs << tab->url().toString(QUrl::FullyEncoded);
+        if (!tabs.isEmpty())
+            windows << tabs;
+    }
+    static QJsonArray written;
+    if (windows == written && QFile::exists(sessionFile()))
+        return;
+    written = windows;
+    QSaveFile f(sessionFile());
+    if (!f.open(QIODevice::WriteOnly))
+        return;
+    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    f.write(QJsonDocument(windows).toJson(QJsonDocument::Compact));
+    f.commit();
+}
+
 void BrowserWindow::rememberSession()
 {
     static auto* timer = [] {
         auto* t = new QTimer(qApp);
         t->setSingleShot(true);
         t->setInterval(sessionDelayMs);
-        QObject::connect(t, &QTimer::timeout, t, [] {
-            QJsonArray windows;
-            for (const BrowserWindow* w : s_windows)
-            {
-                QJsonArray tabs;
-                for (WebTab* tab : w->m_tabs)
-                    if (!w->isPrivate() && !w->m_atStart.contains(tab) && !Address::display(tab->url()).isEmpty())
-                        tabs << tab->url().toString(QUrl::FullyEncoded);
-                if (!tabs.isEmpty())
-                    windows << tabs;
-            }
-            static QJsonArray written;
-            if (windows == written)
-                return;
-            written = windows;
-            QSaveFile f(sessionFile());
-            if (!f.open(QIODevice::WriteOnly))
-                return;
-            f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-            f.write(QJsonDocument(windows).toJson(QJsonDocument::Compact));
-            f.commit();
-        });
+        QObject::connect(t, &QTimer::timeout, t, &BrowserWindow::writeSession);
         return t;
     }();
     if (!timer->isActive())
         timer->start();
+}
+
+void BrowserWindow::restart()
+{
+    QFile::remove(sessionFile()); // one from before mustn't come back instead
+    writeSession();
+    qApp->setProperty(restartKey, true);
+    QApplication::quit();
 }
 
 bool BrowserWindow::reopenSession(WebEngine* engine)

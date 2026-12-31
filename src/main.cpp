@@ -18,10 +18,13 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QProcess>
 #include <QStandardPaths>
 
 // A first copy hands its arguments to the one that's running, which may have
 // been started in another folder, so files travel with their whole path.
+static constexpr char comeBack[] = "--come-back"; // with the last session's tabs
+
 static QStringList readArguments()
 {
     QStringList out;
@@ -37,19 +40,20 @@ static QStringList readArguments()
     return out;
 }
 
-int main(int argc, char** argv)
+static int run(int& argc, char** argv, bool* again)
 {
     // Started by Blocker, without a window.
-    if (argc > 3 && !qstrcmp(argv[1], "--prepare-filters"))
+    if (argc > 4 && !qstrcmp(argv[1], "--prepare-filters"))
     {
         QCoreApplication app(argc, argv);
-        return WebEngine::prepareFilters(app.arguments().at(2), app.arguments().mid(3));
+        return WebEngine::prepareFilters(app.arguments().mid(2));
     }
-    QApplication app(argc, argv);
     // The name also is the folder of the user's data, so a theme's name for the
     // app only changes what's shown.
-    QApplication::setApplicationName(QStringLiteral("Expedition"));
-    QApplication::setOrganizationName(QStringLiteral("Darwinism"));
+    QCoreApplication::setApplicationName(QStringLiteral("Expedition"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Darwinism"));
+    WebEngine::prepare();
+    QApplication app(argc, argv);
     QApplication::setApplicationVersion(QStringLiteral(DARWINISM_APPS_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("darwinism-expedition"));
     QApplication::setApplicationDisplayName(
@@ -58,6 +62,7 @@ int main(int argc, char** argv)
     Backdrop::forMenus();
     QApplication::setWindowIcon(Aqua::appIcon({QStringLiteral("web-browser"), QStringLiteral("internet-web-browser")}));
 
+    const bool comesBack = app.arguments().contains(QLatin1String(comeBack));
     const QStringList arguments = readArguments();
     Aqua::SingleInstance single;
     if (!single.claim(QStringLiteral("expedition"), arguments))
@@ -108,7 +113,7 @@ int main(int argc, char** argv)
         w->activateWindow();
     };
     QObject::connect(&single, &Aqua::SingleInstance::received, &app, open);
-    if (!arguments.isEmpty() || Settings::text("OpensWith") != QLatin1String("last") ||
+    if (!arguments.isEmpty() || (Settings::text("OpensWith") != QLatin1String("last") && !comesBack) ||
         !BrowserWindow::reopenSession(engine))
         open(arguments);
 
@@ -119,5 +124,16 @@ int main(int argc, char** argv)
     delete DownloadsPanel::instance();
     delete engine;
     Library::instance().flush();
+    *again = app.property(BrowserWindow::restartKey).toBool();
+    return result;
+}
+
+int main(int argc, char** argv)
+{
+    bool again = false;
+    const int result = run(argc, argv, &again);
+    // Only now is the name free that keeps a second copy from running.
+    if (again)
+        QProcess::startDetached(QString::fromLocal8Bit(argv[0]), {QLatin1String(comeBack)});
     return result;
 }

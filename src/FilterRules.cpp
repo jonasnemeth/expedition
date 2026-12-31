@@ -463,6 +463,32 @@ static QByteArray joined(const QList<QByteArray>& rules)
     return '[' + rules.join(",\n") + ']';
 }
 
+FilterRules::Places FilterRules::places() const
+{
+    // Which selectors go together: the same places, so that one rule serves many.
+    Places out;
+    for (auto it = m_hidden.constBegin(); it != m_hidden.constEnd(); ++it)
+    {
+        const QSet<QString> shown = m_shown.value(it.key());
+        if (shown.contains(QString()))
+            continue;
+        if (it->everywhere)
+        {
+            QStringList notOn = (it->notOn + shown).values();
+            notOn.sort();
+            notOn.isEmpty() ? out.everywhere << it.key() : out.except[notOn.join(QLatin1Char(','))] << it.key();
+        }
+        else
+        {
+            QStringList on = (it->on - shown).values();
+            on.sort();
+            if (!on.isEmpty())
+                out.only[on.join(QLatin1Char(','))] << it.key();
+        }
+    }
+    return out;
+}
+
 FilterRules::Sets FilterRules::sets() const
 {
     Sets out;
@@ -484,28 +510,7 @@ FilterRules::Sets FilterRules::sets() const
     for (qsizetype i = 0; i == 0 || i < block.size(); i += room)
         out.requests << joined(block.mid(i, room) + after);
 
-    // Which selectors go together: the same places, so that one rule serves many.
-    QStringList everywhere;
-    QMap<QString, QStringList> except, only;
-    for (auto it = m_hidden.constBegin(); it != m_hidden.constEnd(); ++it)
-    {
-        const QSet<QString> shown = m_shown.value(it.key());
-        if (shown.contains(QString()))
-            continue;
-        if (it->everywhere)
-        {
-            QStringList notOn = (it->notOn + shown).values();
-            notOn.sort();
-            notOn.isEmpty() ? everywhere << it.key() : except[notOn.join(QLatin1Char(','))] << it.key();
-        }
-        else
-        {
-            QStringList on = (it->on - shown).values();
-            on.sort();
-            if (!on.isEmpty())
-                only[on.join(QLatin1Char(','))] << it.key();
-        }
-    }
+    auto [everywhere, except, only] = places();
     everywhere.sort();
     QList<QByteArray> elements;
     const QJsonObject any{{QStringLiteral("url-filter"), QStringLiteral(".*")}};
@@ -533,5 +538,62 @@ FilterRules::Sets FilterRules::sets() const
     elements += m_noHiding + m_allowPages;
     out.elements = joined(elements);
     out.count += int(block.size() + after.size());
+    return out;
+}
+
+// Fields with tabs between them: what it does, its conditions, the addresses. What
+// the letters mean is said in RequestRules.cpp.
+QByteArray FilterRules::lines(int* count) const
+{
+    QByteArray out;
+    int n = 0;
+    const auto request = [&](char kind, const QByteArray& made) {
+        const QJsonObject t = QJsonDocument::fromJson(made).object().value(QLatin1String("trigger")).toObject();
+        const auto list = [&t](const char* key) {
+            QStringList all;
+            for (const QJsonValue& v : t.value(QLatin1String(key)).toArray())
+                all << v.toString();
+            return all.join(QLatin1Char(' ')).toLatin1();
+        };
+        QByteArray flags;
+        if (t.value(QLatin1String("url-filter-is-case-sensitive")).toBool())
+            flags += 'c';
+        const QByteArray party = list("load-type");
+        if (!party.isEmpty())
+            flags += party.startsWith('t') ? '3' : '1';
+        QByteArray where;
+        for (const auto& [key, letter] : {std::pair("if-domain", 'D'), std::pair("unless-domain", 'd'),
+                 std::pair("if-top-url", 'T'), std::pair("unless-top-url", 't')})
+            if (t.contains(QLatin1String(key)))
+                where = letter + list(key);
+        out += QByteArray(1, kind) + '\t' + flags + '\t' + list("resource-type") + '\t' + where + '\t' +
+               t.value(QLatin1String("url-filter")).toString().toLatin1() + '\n';
+        ++n;
+    };
+    for (const auto& [line, made] : m_pending)
+        if (!m_retracted.contains(line))
+            made.startsWith('!') ? request('I', made.mid(1))
+                                 : request(line.startsWith(QLatin1String("@@")) ? 'A' : 'B', made);
+    for (const QByteArray& made : m_allowPages)
+        request('P', made);
+    for (const QByteArray& made : m_noGeneric)
+        request('g', made);
+    for (const QByteArray& made : m_noHiding)
+        request('h', made);
+    const auto selectors = [&](char kind, const QString& on, QStringList all) {
+        all.sort();
+        for (qsizetype i = 0; i < all.size(); i += selectorsPerRule)
+            out += QByteArray(1, kind) + '\t' + on.toLatin1() + '\t' +
+                   all.mid(i, selectorsPerRule).join(QStringLiteral(", ")).toLatin1().replace('\t', ' ') + '\n';
+        n += int(all.size());
+    };
+    const Places p = places();
+    selectors('E', {}, p.everywhere);
+    for (auto it = p.except.constBegin(); it != p.except.constEnd(); ++it)
+        selectors('X', it.key(), *it);
+    for (auto it = p.only.constBegin(); it != p.only.constEnd(); ++it)
+        selectors('O', it.key(), *it);
+    if (count)
+        *count = n;
     return out;
 }

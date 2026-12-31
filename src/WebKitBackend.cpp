@@ -88,63 +88,15 @@ static gboolean onFailure(WebKitWebView*, WebKitLoadEvent, const gchar* uri, GEr
     const QUrl url(text(uri));
     if (tabOf(data)->fallBack(url))
         return TRUE;
-    const QString site = Address::site(url);
-    QString title = WebKitTab::tr("%1 Can’t Open the Page").arg(QApplication::applicationDisplayName());
-    QString reason;
-    if (error->domain == G_RESOLVER_ERROR)
-    {
-        title = WebKitTab::tr("%1 Can’t Find the Server").arg(QApplication::applicationDisplayName());
-        reason = WebKitTab::tr("The page can’t be opened because the server “%1” can’t be found.").arg(site);
-    }
-    else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
-             g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE))
-    {
-        title = WebKitTab::tr("%1 Can’t Connect to the Server").arg(QApplication::applicationDisplayName());
-        reason =
-            WebKitTab::tr("The page can’t be opened because the server “%1” doesn’t accept the connection.").arg(site);
-    }
-    else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
-    {
-        reason = WebKitTab::tr("The page can’t be opened because the server “%1” is not responding.").arg(site);
-    }
-    else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NETWORK_UNREACHABLE))
-    {
-        title = WebKitTab::tr("You Are Not Connected to the Internet");
-        reason = WebKitTab::tr("This page can’t be displayed because your computer is currently offline.");
-    }
-    else
-    {
-        reason = WebKitTab::tr("The page “%1” can’t be opened. The error is: “%2”")
-                     .arg(url.toDisplayString(), text(error->message));
-    }
-    if (Layout::current().classicErrors)
-    {
-        // As Safari 7 puts it.
-        const QString app = QApplication::applicationDisplayName();
-        const bool lost = error->domain == G_RESOLVER_ERROR;
-        const QString address = url.toDisplayString();
-        if (lost)
-        {
-            title = WebKitTab::tr("%1 can’t find the server").arg(app);
-            reason = WebKitTab::tr("%1 can’t open the page “%2” because %1 can’t find the server “%3”.")
-                         .arg(app, address, site);
-        }
-        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
-                 g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE))
-        {
-            title = WebKitTab::tr("%1 can’t connect to the server").arg(app);
-            reason = WebKitTab::tr("%1 can’t open the page “%2” because %1 can’t connect to the server “%3”.")
-                         .arg(app, address, site);
-        }
-        else if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
-        {
-            title = WebKitTab::tr("%1 can’t open the page").arg(app);
-            reason = WebKitTab::tr("%1 can’t open the page “%2” because the server where this page is located isn’t "
-                                   "responding.")
-                         .arg(app, address);
-        }
-    }
-    tabOf(data)->explainFailure(url, title, reason);
+    const Notice::Failure what = error->domain == G_RESOLVER_ERROR ? Notice::NoServer
+                                 : g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
+                                         g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE)
+                                     ? Notice::NotConnected
+                                 : g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) ? Notice::NoAnswer
+                                 : g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NETWORK_UNREACHABLE)
+                                     ? Notice::Offline
+                                     : Notice::OtherFailure;
+    tabOf(data)->showNotice(Notice::failure(what, url, text(error->message)), url);
     return TRUE;
 }
 
@@ -446,6 +398,7 @@ static gboolean onDecide(WebKitWebView*, WebKitPolicyDecision* decision, WebKitP
         if (webkit_response_policy_decision_is_mime_type_supported(response))
             return FALSE;
         webkit_policy_decision_download(decision);
+        tabOf(data)->keepPage();
         return TRUE;
     }
     if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
@@ -475,7 +428,7 @@ static gboolean onDecide(WebKitWebView*, WebKitPolicyDecision* decision, WebKitP
     if (Danger::instance().knows(target))
     {
         webkit_policy_decision_ignore(decision);
-        later(tabOf(data), [tab = tabOf(data), target] { tab->warnOfFraud(target); });
+        later(tabOf(data), [tab = tabOf(data), target] { tab->showNotice(Notice::fraud(target), target); });
         return TRUE;
     }
     if (webkit_navigation_action_get_navigation_type(action) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)
@@ -540,7 +493,10 @@ static void onLoad(WebKitWebView*, WebKitLoadEvent event, gpointer data)
     if (event == WEBKIT_LOAD_STARTED)
         tabOf(data)->setLoading(true);
     else if (event == WEBKIT_LOAD_FINISHED)
+    {
+        tabOf(data)->endPage();
         tabOf(data)->setLoading(false);
+    }
     emit tabOf(data)->urlChanged();
 }
 
@@ -563,9 +519,7 @@ static void onCrash(WebKitWebView* web, WebKitWebProcessTerminationReason reason
     // would too, and starting them without end would bring the computer down.
     if (!tabOf(data)->mayRestart())
         return;
-    tabOf(data)->explainFailure(QUrl(text(webkit_web_view_get_uri(web))),
-        tooLarge ? WebKitTab::tr("This Page Was Closed") : WebKitTab::tr("This Page Crashed"),
-        tooLarge ? WebKitTab::tr("It used too much memory.") : WebKitTab::tr("A problem occurred with this webpage."));
+    tabOf(data)->showNotice(Notice::crash(tooLarge), QUrl(text(webkit_web_view_get_uri(web))));
 }
 
 static void onHover(WebKitWebView*, WebKitHitTestResult* hit, guint, gpointer data)
@@ -1044,42 +998,9 @@ void WebKitTab::showNotice(const Notice::Page& page, const QUrl& url)
         url.toString(QUrl::FullyEncoded).toUtf8().constData(), "about:blank");
 }
 
-void WebKitTab::explainFailure(const QUrl& url, const QString& title, const QString& text)
-{
-    Notice::Page page;
-    page.title = title;
-    page.text = text;
-    page.buttons = {{tr("Try Again"), QStringLiteral("again")}};
-    showNotice(page, url);
-}
-
-void WebKitTab::warnOfFraud(const QUrl& url)
-{
-    Notice::Page page;
-    page.alarm = true;
-    page.title = tr("Deceptive Website Warning");
-    page.text =
-        tr("This website may try to trick you into doing something dangerous, like installing software or disclosing "
-           "personal or financial information, like passwords, phone numbers, or credit cards.");
-    page.details =
-        tr("“%1” is on a list of websites that were reported for fraud or malware. The lists come from openphish.com, "
-           "phishtank.org and urlhaus.abuse.ch, and can be wrong.")
-            .arg(Address::site(url));
-    page.buttons = {{tr("Go Back"), QStringLiteral("back")}};
-    page.risky = {tr("Visit this unsafe website"), QStringLiteral("trust")};
-    showNotice(page, url);
-}
-
 void WebKitTab::warnOfCertificate(const QUrl& url, GTlsCertificate* certificate, int problems)
 {
     m_refused.reset(G_TLS_CERTIFICATE(g_object_ref(certificate)), [](GTlsCertificate* c) { g_object_unref(c); });
-    Notice::Page page;
-    const QString site = Address::site(url);
-    page.title = tr("This Connection Is Not Private");
-    page.text = tr(
-        "This website may be impersonating “%1” to steal your personal or financial information. You should go back to "
-        "the previous page.")
-                    .arg(site);
     QStringList why;
     if (problems & G_TLS_CERTIFICATE_EXPIRED)
         why << tr("The website’s certificate has expired.");
@@ -1091,17 +1012,7 @@ void WebKitTab::warnOfCertificate(const QUrl& url, GTlsCertificate* certificate,
         why << tr("The certificate has been revoked.");
     if (problems & G_TLS_CERTIFICATE_UNKNOWN_CA)
         why << tr("Nobody your computer trusts has confirmed the certificate.");
-    if (why.isEmpty())
-        why << tr("The website’s certificate isn’t valid.");
-    page.details = why.join(QStringLiteral("\n\n")) + QStringLiteral("\n\n") +
-                   tr("If you go on, others may be able to read what you enter there.");
-    page.buttons = {{tr("Go Back"), QStringLiteral("back")}};
-    // A revoked certificate is in the wrong hands; there's no going on with that.
-    if (!(problems & G_TLS_CERTIFICATE_REVOKED))
-        page.risky = {tr("Visit this website"), QStringLiteral("accept")};
-    else
-        page.text += QStringLiteral("\n\n") + why.join(QLatin1Char(' '));
-    showNotice(page, url);
+    showNotice(Notice::certificate(url, why, problems & G_TLS_CERTIFICATE_REVOKED), url);
 }
 
 void WebKitTab::answerNotice(const QUrl& pressed)
@@ -1121,10 +1032,12 @@ void WebKitTab::answerNotice(const QUrl& pressed)
     }
     if (action == QLatin1String("trust"))
         Danger::instance().trust(url);
-    else if (action == QLatin1String("accept") && m_refused)
+    if (action == QLatin1String("accept") && m_refused)
+    {
         unproven() << url.host();
-    webkit_web_context_allow_tls_certificate_for_host(
-        webkit_web_view_get_context(m_web), m_refused.get(), url.host(QUrl::FullyEncoded).toUtf8().constData());
+        webkit_web_context_allow_tls_certificate_for_host(
+            webkit_web_view_get_context(m_web), m_refused.get(), url.host(QUrl::FullyEncoded).toUtf8().constData());
+    }
     load(url);
 }
 

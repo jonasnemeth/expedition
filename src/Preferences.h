@@ -10,6 +10,7 @@ namespace Aqua
 {
 class ToolItem;
 }
+class QFormLayout;
 class QStackedWidget;
 class WebEngine;
 
@@ -33,6 +34,7 @@ class Preferences : public Aqua::Panel
     QWidget* notificationsPane();
     QWidget* extensionsPane();
     QWidget* advancedPane();
+    void addEngine(QFormLayout* f);
 
     WebEngine* m_engine;
     QUrl m_page;

@@ -22,6 +22,7 @@ static constexpr int checkMs = 60 * 60 * 1000;
 static constexpr int settleMs = 3000;
 static constexpr qint64 largestList = 24 * 1024 * 1024;
 static constexpr char stateFile[] = "/state.json";
+static constexpr char linesName[] = "/lines.txt";
 
 // Where uBlock Origin gets them from: its own place first, then a copy.
 static const QString lists = QStringLiteral("https://ublockorigin.github.io/uAssets/");
@@ -50,6 +51,11 @@ Blocker& Blocker::instance()
     return *blocker;
 }
 
+QString Blocker::linesFile()
+{
+    return folder() + QLatin1String(linesName);
+}
+
 QString Blocker::folder()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/Filters");
@@ -75,6 +81,8 @@ void Blocker::readState()
 QString Blocker::key() const
 {
     QStringList out;
+    if (m_asLines)
+        out << QStringLiteral("lines"); // the other engine's rules are no use to this one
     for (const Source& s : sources)
         if (Settings::on(s.setting))
             out << QLatin1String(s.path);
@@ -222,11 +230,12 @@ void Blocker::convert()
     });
     copy->setProcessChannelMode(QProcess::ForwardedChannels);
     copy->start(
-        QCoreApplication::applicationFilePath(), QStringList{QStringLiteral("--prepare-filters"), folder()} + m_lists);
+        QCoreApplication::applicationFilePath(), QStringList{QStringLiteral("--prepare-filters"), folder(),
+                                                     m_asLines ? QStringLiteral("lines") : QStringLiteral("rules")} +
+                                                     m_lists);
 }
 
-int Blocker::prepare(
-    const QString& folder, const QStringList& lists, bool (*keep)(const QString&, const QByteArray&, const QByteArray&))
+static FilterRules readLists(const QStringList& lists)
 {
     FilterRules rules;
     for (const QString& list : lists)
@@ -235,7 +244,33 @@ int Blocker::prepare(
         if (f.open(QIODevice::ReadOnly))
             rules.read(QString::fromUtf8(f.readAll()));
     }
-    const FilterRules::Sets sets = rules.sets();
+    return rules;
+}
+
+static bool writeState(const QString& folder, const QJsonArray& names, int count)
+{
+    QSaveFile state(folder + QLatin1String(stateFile));
+    if (!state.open(QIODevice::WriteOnly))
+        return false;
+    state.write(QJsonDocument(QJsonObject{{QStringLiteral("sets"), names}, {QStringLiteral("count"), count}})
+            .toJson(QJsonDocument::Compact));
+    return state.commit();
+}
+
+int Blocker::prepareLines(const QString& folder, const QStringList& lists)
+{
+    int count = 0;
+    const QByteArray lines = readLists(lists).lines(&count);
+    QSaveFile f(folder + QLatin1String(linesName));
+    if (!f.open(QIODevice::WriteOnly) || f.write(lines) != lines.size() || !f.commit())
+        return 1;
+    return writeState(folder, {QStringLiteral("lines")}, count) ? 0 : 1;
+}
+
+int Blocker::prepare(
+    const QString& folder, const QStringList& lists, bool (*keep)(const QString&, const QByteArray&, const QByteArray&))
+{
+    const FilterRules::Sets sets = readLists(lists).sets();
     QJsonArray names;
     for (qsizetype i = 0; i <= sets.requests.size(); ++i)
     {
@@ -245,12 +280,7 @@ int Blocker::prepare(
             return 1;
         names << QString::fromLatin1(name);
     }
-    QSaveFile state(folder + QLatin1String(stateFile));
-    if (!state.open(QIODevice::WriteOnly))
-        return 1;
-    state.write(QJsonDocument(QJsonObject{{QStringLiteral("sets"), names}, {QStringLiteral("count"), sets.count}})
-            .toJson(QJsonDocument::Compact));
-    return state.commit() ? 0 : 1;
+    return writeState(folder, names, sets.count) ? 0 : 1;
 }
 
 static QString siteOf(const QUrl& page)

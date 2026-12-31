@@ -27,10 +27,16 @@ class Blocker : public QObject
     int count() const { return m_count; }
     QStringList sets() const { return m_sets; } // of rules, by their names in the store
 
+    // For an engine that takes the filters as lines (FilterRules::lines); to be said
+    // before start().
+    void keepLines() { m_asLines = true; }
+    static QString linesFile();
+
     static bool allowedOn(const QUrl& page); // the user has turned it off there
     static void allowOn(const QUrl& page, bool allow);
 
     // The second copy's work. The engine says how to keep a set of rules.
+    static int prepareLines(const QString& folder, const QStringList& lists);
     static int prepare(const QString& folder, const QStringList& lists,
         bool (*keep)(const QString& folder, const QByteArray& name, const QByteArray& rules));
 
@@ -49,6 +55,7 @@ class Blocker : public QObject
     QNetworkAccessManager* m_net;
     QStringList m_lists; // files of this round
     int m_waiting = 0;
+    bool m_asLines = false;
     bool m_busy = false;
     bool m_failed = false;
     QDateTime m_updated;

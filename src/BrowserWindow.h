@@ -47,6 +47,9 @@ class BrowserWindow : public Aqua::Window
 
     // Reads what was open when the browser last quit; before the first window.
     static void loadLastSession();
+    // Quits, and main() starts the browser anew with the same tabs.
+    static void restart();
+    static constexpr char restartKey[] = "expedition-restart";
     static bool reopenSession(WebEngine* engine);
 
     void draw(QPainter& p); // all that's seen of it, the page as well
@@ -61,6 +64,7 @@ class BrowserWindow : public Aqua::Window
     void arrangeToolbar();
     void placeAddress();
     void showOverview(bool zoom = true);
+    void bringUp(QWidget* page);
     TabOverview* overview() const;
     bool overviewShown() const;
     void toggleOverview();
@@ -68,6 +72,7 @@ class BrowserWindow : public Aqua::Window
     void fillAddMenu(QMenu& menu);
     void fillShareMenu(QMenu& menu);
     static void rememberSession();
+    static void writeSession();
     void showStart();
     void back();
     void buildMenus();

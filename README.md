@@ -1,6 +1,6 @@
 # Expedition
 
-A web browser for Linux that looks and works like the ones on classic Macs. Pages are shown by WebKit.
+A web browser for Linux that looks and works like the ones on classic Macs. Pages are shown by WebKit or, if you like, by Chromium.
 
 ![All tabs at once, in the Mavericks design](docs/tabs.png)
 
@@ -13,6 +13,7 @@ This is an early version. Expect rough edges.
 - Tabs, and all of them at once as large pages to swipe or drag through (small ones in rows in the Mojave design)
 - Bookmarks with folders, a reading list, history, downloads, private windows
 - A content blocker that uses the filter lists of uBlock Origin, EasyList and EasyPrivacy, with a switch for each website; also against ads in YouTube videos
+- Two engines to choose from, WebKit and Chromium, in the same windows
 - A Reader that shows an article by itself (in the Mavericks and Mountain Lion designs)
 - Warnings before fraudulent websites and bad certificates, HTTPS wherever a website offers it, and a lockdown mode
 - Scrolls as far as Firefox does, with the wheel and the touchpad, or at a speed of your choice
@@ -37,6 +38,8 @@ sudo pacman -S --needed webkit2gtk-4.1 wayland
 sudo pacman -S --needed gst-plugins-good gst-libav   # for videos
 ```
 
+To have Chromium to choose as well, also install `qt6-qtwebengine-devel` (Fedora) or `qt6-webengine` (Arch). It's optional, and without it everything runs on WebKit.
+
 Then, on either:
 
 ```sh
@@ -48,6 +51,12 @@ cd expedition
 Run `build.sh` without `sudo`: it installs into `~/.local`. Then start Expedition from the app menu, or with `~/.local/bin/darwinism-expedition`. `./build.sh uninstall` takes it out again; bookmarks and history stay.
 
 Other distributions need WebKitGTK for GTK 3 (`webkit2gtk-4.1`), Qt 6.4 or newer with its private headers, and Wayland's client library.
+
+## WebKit or Chromium
+
+Preferences, Advanced has the choice, if Expedition was built with Chromium. WebKit is the one to begin with: it needs less memory and is closer to Safari. Chromium helps with websites that were only made for Chrome. Changing it restarts Expedition, and your tabs come back.
+
+Bookmarks, history, the blocker and all settings are the same for both. Cookies aren't, so you log in to websites once in each. Chromium is only loaded when it's chosen.
 
 ## Safari's own pictures
 
@@ -66,13 +75,14 @@ Disk images of them work as well. It takes the pictures out of your own copy and
 - YouTube changes often. When ads in its videos come back, `src/scripts/youtube.js` needs an update; that comes with a new version of Expedition, never from the network.
 - The lists of fraudulent websites come from `malware-filter.gitlab.io` twice a day and are searched on your computer, so nobody learns which pages you visit. They know fewer websites than the service Safari and Chrome ask.
 - Bookmarks on the start page get their pictures from the websites themselves: Expedition asks each one for it, without cookies, at most once a week until it has one.
-- WebKit comes from your distribution, and so do its security fixes. Keep the system up to date.
+- WebKit and Chromium (Qt WebEngine) come from your distribution, and so do their security fixes. Those for Chromium can arrive later than in Chrome. Keep the system up to date.
 - On Apple's own graphics chips the processor paints the pages, because Mesa's driver can crash when WebKit paints with it.
 
 These variables help to find out what's wrong:
 
 | Variable | What it does |
 |---|---|
+| `EXPEDITION_ENGINE=webkit` | Starts with this engine, or with `chromium`, whatever the settings say |
 | `EXPEDITION_COPY=1` | Copies each picture of a page into the window instead of giving it a surface of its own |
 | `EXPEDITION_SCROLL_LOG=1` | Prints when the fingers moved and when pictures were drawn |
 | `EXPEDITION_KEEP_DUMPS=1` | Lets a crashed page leave a core dump |

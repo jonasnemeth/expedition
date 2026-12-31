@@ -5,6 +5,8 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <QStringList>
+#include <QUrl>
 
 namespace Notice
 {
@@ -22,4 +24,20 @@ struct Page
     bool alarm = false;                     // red all over
 };
 QString html(const Page& page, const QString& token);
+
+// What there is to tell, in the words of the version of macOS.
+enum Failure
+{
+    NoServer,
+    NotConnected,
+    NoAnswer,
+    Offline,
+    OtherFailure
+};
+Page failure(Failure what, const QUrl& url, const QString& error);
+Page crash(bool tooLarge);
+Page fraud(const QUrl& url);
+// WHY in whole sentences. A revoked certificate is in the wrong hands: there's no
+// going on with that.
+Page certificate(const QUrl& url, QStringList why, bool revoked);
 } // namespace Notice

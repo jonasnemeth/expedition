@@ -1,10 +1,11 @@
 #include "Notice.h"
 
+#include "Address.h"
 #include "AquaTheme.h"
 #include "Layout.h"
 #include "Pictures.h"
 
-#include <QCoreApplication>
+#include <QApplication>
 
 static constexpr char look[] = R"(
 html{height:100%} body{margin:0;min-height:100%;display:flex;justify-content:center;align-items:flex-start;background:#ececec;color:#4a4a4a;
@@ -77,4 +78,99 @@ QString Notice::html(const Page& page, const QString& token)
                    .arg(address(token, page.risky.second), page.risky.first.toHtmlEscaped());
     }
     return out + QStringLiteral("</main>");
+}
+
+static QString tr(const char* text)
+{
+    return QCoreApplication::translate("Notice", text);
+}
+
+static Notice::Page explained(const QString& title, const QString& text)
+{
+    Notice::Page page;
+    page.title = title;
+    page.text = text;
+    page.buttons = {{tr("Try Again"), QStringLiteral("again")}};
+    return page;
+}
+
+Notice::Page Notice::failure(Failure what, const QUrl& url, const QString& error)
+{
+    const QString app = QApplication::applicationDisplayName();
+    const QString site = Address::site(url), address = url.toDisplayString();
+    if (Layout::current().classicErrors)
+    {
+        // As Safari 7 puts it.
+        if (what == NoServer)
+            return explained(tr("%1 can’t find the server").arg(app),
+                tr("%1 can’t open the page “%2” because %1 can’t find the server “%3”.").arg(app, address, site));
+        if (what == NotConnected)
+            return explained(tr("%1 can’t connect to the server").arg(app),
+                tr("%1 can’t open the page “%2” because %1 can’t connect to the server “%3”.").arg(app, address, site));
+        if (what == NoAnswer)
+            return explained(tr("%1 can’t open the page").arg(app),
+                tr("%1 can’t open the page “%2” because the server where this page is located isn’t responding.")
+                    .arg(app, address));
+    }
+    switch (what)
+    {
+    case NoServer:
+        return explained(tr("%1 Can’t Find the Server").arg(app),
+            tr("The page can’t be opened because the server “%1” can’t be found.").arg(site));
+    case NotConnected:
+        return explained(tr("%1 Can’t Connect to the Server").arg(app),
+            tr("The page can’t be opened because the server “%1” doesn’t accept the connection.").arg(site));
+    case NoAnswer:
+        return explained(tr("%1 Can’t Open the Page").arg(app),
+            tr("The page can’t be opened because the server “%1” is not responding.").arg(site));
+    case Offline:
+        return explained(tr("You Are Not Connected to the Internet"),
+            tr("This page can’t be displayed because your computer is currently offline."));
+    case OtherFailure:
+        break;
+    }
+    return explained(tr("%1 Can’t Open the Page").arg(app),
+        tr("The page “%1” can’t be opened. The error is: “%2”").arg(address, error));
+}
+
+Notice::Page Notice::crash(bool tooLarge)
+{
+    return explained(tooLarge ? tr("This Page Was Closed") : tr("This Page Crashed"),
+        tooLarge ? tr("It used too much memory.") : tr("A problem occurred with this webpage."));
+}
+
+Notice::Page Notice::fraud(const QUrl& url)
+{
+    Page page;
+    page.alarm = true;
+    page.title = tr("Deceptive Website Warning");
+    page.text =
+        tr("This website may try to trick you into doing something dangerous, like installing software or disclosing "
+           "personal or financial information, like passwords, phone numbers, or credit cards.");
+    page.details =
+        tr("“%1” is on a list of websites that were reported for fraud or malware. The lists come from openphish.com, "
+           "phishtank.org and urlhaus.abuse.ch, and can be wrong.")
+            .arg(Address::site(url));
+    page.buttons = {{tr("Go Back"), QStringLiteral("back")}};
+    page.risky = {tr("Visit this unsafe website"), QStringLiteral("trust")};
+    return page;
+}
+
+Notice::Page Notice::certificate(const QUrl& url, QStringList why, bool revoked)
+{
+    Page page;
+    page.title = tr("This Connection Is Not Private");
+    page.text = tr("This website may be impersonating “%1” to steal your personal or financial information. You should "
+                   "go back to the previous page.")
+                    .arg(Address::site(url));
+    if (why.isEmpty())
+        why << tr("The website’s certificate isn’t valid.");
+    page.details = why.join(QStringLiteral("\n\n")) + QStringLiteral("\n\n") +
+                   tr("If you go on, others may be able to read what you enter there.");
+    page.buttons = {{tr("Go Back"), QStringLiteral("back")}};
+    if (!revoked)
+        page.risky = {tr("Visit this website"), QStringLiteral("accept")};
+    else
+        page.text += QStringLiteral("\n\n") + why.join(QLatin1Char(' '));
+    return page;
 }

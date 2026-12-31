@@ -45,6 +45,7 @@ static const QHash<QByteArray, QVariant>& defaults()
         {"BlockCookieNotices", false},
         {"AllowedSites", QStringList()}, // nothing is blocked there
         // Advanced
+        {"Engine", QStringLiteral("webkit")}, // or chromium, if it's there
         {"FullAddress", false},
         {"SmallestFont", 0}, // 0: any size
         {"PageZoom", 100},

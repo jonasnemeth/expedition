@@ -86,6 +86,8 @@ class WebTab : public QObject
     virtual void savePdf(const QString& path) = 0;
     // What the page looks like right now, for its thumbnail.
     virtual QImage picture() = 0;
+    // Another page comes to the front: the last chance for a picture of this one.
+    virtual void aboutToHide() {}
     // Asks the page for the large icon it offers; `then` gets its address, if any.
     virtual void findLargeIcon(const std::function<void(const QUrl&)>& then) = 0;
 
@@ -115,6 +117,16 @@ class WebEngine : public QObject
     // a name nothing has there yet.
     static QString downloadPath(const QString& name);
 
+    // The engines there are, by the names they have in the settings.
+    struct Choice
+    {
+        QString id, label;
+    };
+    static QList<Choice> choices();
+    static QString chosen(); // the one that create() makes
+    // Before the application is there: what an engine has to find in place.
+    static void prepare();
+
     virtual QString name() const = 0;
     virtual WebTab* createTab(bool isPrivate, QObject* parent) = 0;
     virtual void clearWebsiteData() = 0;
@@ -122,7 +134,7 @@ class WebEngine : public QObject
     virtual bool canBlock() const { return false; }
     // Whether pages are kept apart from the user's files.
     virtual bool locksAway() const { return true; }
-    static int prepareFilters(const QString& folder, const QStringList& lists);
+    static int prepareFilters(const QStringList& arguments);
     // Takes over what changed in the preferences, for pages already open as well.
     virtual void applySettings() = 0;
 

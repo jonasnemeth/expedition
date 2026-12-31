@@ -96,17 +96,20 @@ class WebKitTab : public WebTab
     void open(const QUrl& url, bool behind, bool ownWindow = false);
     void showText(const QString& text);
     // Pages of the browser's own, and what their buttons do.
-    void warnOfFraud(const QUrl& url);
     void warnOfCertificate(const QUrl& url, GTlsCertificate* certificate, int problems);
-    void explainFailure(const QUrl& url, const QString& title, const QString& text);
+    void showNotice(const Notice::Page& page, const QUrl& url);
     void answerNotice(const QUrl& pressed);
     bool showsNotice() const override { return m_notice; }
     bool isUnproven() const override;
     void beginPage()
     {
+        m_noticeBefore = m_notice;
         m_notice = std::exchange(m_noticeNext, false);
         m_reader = std::exchange(m_readerNext, false);
     }
+    // What was to be the next page became a download: the last one stays.
+    void keepPage() { m_notice = m_noticeBefore; }
+    void endPage() { m_noticeBefore = m_notice; }
     void findArticle(const std::function<void(bool any)>& then) override;
     void setReader(bool on) override;
     bool showsReader() const override { return m_reader; }
@@ -147,12 +150,12 @@ class WebKitTab : public WebTab
     QUrl m_keptUrl;
     QImage m_keptPicture;
     QElapsedTimer m_crashed;
-    void showNotice(const Notice::Page& page, const QUrl& url);
     QString m_noticeToken;
     bool m_noticeNext = false;
     bool m_readerNext = false;
     bool m_reader = false;
     bool m_notice = false;
+    bool m_noticeBefore = false;
     QUrl m_plain; // what was asked for, while its https address is tried
     QUrl m_noticeFor;
     std::shared_ptr<GTlsCertificate> m_refused;

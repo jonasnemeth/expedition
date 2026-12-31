@@ -6,9 +6,10 @@
 // and its menus and dialogs come from Qt (WebKitBackend).
 #pragma once
 
-#include <QBasicTimer>
+#include "KeptPicture.h"
+#include "Scroller.h"
+
 #include <QImage>
-#include <QList>
 #include <QTimer>
 #include <QWidget>
 #include <memory>
@@ -56,7 +57,6 @@ class WebKitView : public QWidget
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     bool focusNextPrevChild(bool next) override;
     bool event(QEvent* e) override;
-    void timerEvent(QTimerEvent* e) override;
 
   private:
     void putAway();
@@ -65,9 +65,6 @@ class WebKitView : public QWidget
     void passKey(QKeyEvent* e, bool pressed);
     void passFocus(bool in);
     void typeText(const QString& text);
-    void scrollBy(const QPointF& pixels, const QPointF& at, Qt::KeyboardModifiers keys);
-    void glide();
-    void stopGliding();
     void logPictures();
 
     WebKitWebView* m_web;
@@ -76,26 +73,9 @@ class WebKitView : public QWidget
     // into m_picture (elsewhere).
     std::unique_ptr<DirectSurface> m_direct;
     QImage m_picture;
-    QByteArray m_kept; // how the page looked when it was put away
+    KeptPicture m_kept;
     int m_clicks = 0;
 
-    // Fingers on a touchpad: how fast they went lately, and the page's gliding on
-    // once they've let go.
-    struct Step
-    {
-        qint64 when;
-        QPointF finger;
-        QPointF page;
-    };
-    QPointF speedOf(QPointF Step::* way) const; // pixels per millisecond
-    QList<Step> m_steps;
-    QPointF m_speed; // pixels per millisecond
-    QPointF m_glideAt;
-    QPointF m_rest; // parts of a pixel still to go
-    qint64 m_glided = 0;
-    qint64 m_glideFrom = 0; // when the fingers last moved
-    QBasicTimer m_glideTimer;
+    Scroller m_scroller;
     QTimer m_awayTimer;
-    QPointF m_carried; // speed left over from the glide a new swipe ended
-    qint64 m_carriedAt = 0;
 };

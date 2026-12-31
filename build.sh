@@ -11,8 +11,17 @@ if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
 fi
 apps="$HOME/.local/share/applications"
 
+# The part for Chromium. One left over from an older version wouldn't fit any more.
+remove_module() {
+    for lib in "$HOME/.local/lib" "$HOME/.local/lib64"; do
+        rm -f "$lib/expedition/expedition-chromium.so"
+        rmdir "$lib/expedition" 2>/dev/null || true
+    done
+}
+
 if [ "${1:-}" = uninstall ]; then
     rm -f "$HOME/.local/bin/darwinism-expedition" "$apps/darwinism-expedition.desktop"
+    remove_module
     exit 0
 fi
 
@@ -29,8 +38,14 @@ fi
 cmake --build build -j "$(nproc)"
 
 if [ "${1:-}" = install ]; then
+    remove_module
     cmake --install build
     echo "Installed. Start it from the app menu or with ~/.local/bin/darwinism-expedition"
 else
     echo "Done. Start it with $PWD/build/darwinism-expedition"
+fi
+if [ ! -e build/expedition-chromium.so ]; then
+    echo "It uses WebKit. To have Chromium to choose as well, build it again after this:"
+    echo "  Fedora: sudo dnf install qt6-qtwebengine-devel"
+    echo "  Arch:   sudo pacman -S qt6-webengine"
 fi

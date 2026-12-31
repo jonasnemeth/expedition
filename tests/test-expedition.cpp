@@ -2,7 +2,9 @@
 #include "Address.h"
 #include "Danger.h"
 #include "FilterRules.h"
+#include "RequestRules.h"
 #include "Library.h"
+#include "Scroller.h"
 
 #include <QTemporaryDir>
 #include <QJsonArray>
@@ -10,6 +12,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QTest>
+#include <QWheelEvent>
 
 class TestExpedition : public QObject
 {
@@ -193,8 +196,8 @@ class TestExpedition : public QObject
     }
     void fraudLists()
     {
-        const QSet<QString> hosts = Danger::hosts(
-            "# note\n! note\nbad.example\r\n||worse.example^\n\n||Loud.Example^$all\n");
+        const QSet<QString> hosts =
+            Danger::hosts("# note\n! note\nbad.example\r\n||worse.example^\n\n||Loud.Example^$all\n");
         QVERIFY(hosts.contains(QStringLiteral("bad.example")));
         QVERIFY(hosts.contains(QStringLiteral("worse.example")));
         QVERIFY(!hosts.contains(QString()));
@@ -221,6 +224,91 @@ class TestExpedition : public QObject
         QFETCH(bool, secure);
         QCOMPARE(Address::isOpen(QUrl(url)), open);
         QCOMPARE(Address::couldBeSecure(QUrl(url)), secure);
+    }
+    void requests_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::addColumn<QByteArray>("kind");
+        QTest::addColumn<QString>("page");
+        QTest::addColumn<bool>("blocked");
+        const auto row = [](const char* name, const char* url, const char* kind, const char* page, bool blocked) {
+            QTest::newRow(name) << QString::fromLatin1(url) << QByteArray(kind) << QString::fromLatin1(page) << blocked;
+        };
+        row("host", "https://ads.example/x.js", "script", "https://a.org/", true);
+        row("its subdomain", "https://eu.ads.example/x.js", "script", "https://a.org/", true);
+        row("a longer name", "https://noads.example/x.js", "script", "https://a.org/", false);
+        row("exception", "https://ads.example/needed.js", "script", "https://a.org/", false);
+        row("insisted on", "https://worse.example/needed.js", "script", "https://a.org/", true);
+        row("path", "https://b.org/banner/top.gif", "image", "https://a.org/", true);
+        row("longer word", "https://b.org/xbanner/top.gif", "image", "https://a.org/", false);
+        row("another kind", "https://b.org/pixel.gif", "script", "https://a.org/", false);
+        row("that kind", "https://b.org/pixel.gif", "image", "https://a.org/", true);
+        row("others' only", "https://t.co.uk/count", "fetch", "https://www.t.co.uk/", false);
+        row("others'", "https://t.co.uk/count", "fetch", "https://u.co.uk/", true);
+        row("on one website", "https://b.org/promo.js", "script", "https://news.site/", true);
+        row("not on another", "https://b.org/promo.js", "script", "https://a.org/", false);
+        row("any ending", "https://b.org/spot.js", "script", "https://www.shop.fr/", true);
+        row("page left alone", "https://ads.example/x.js", "script", "https://free.site/", false);
+        row("capitals", "https://B.org/BANNER/top.gif", "image", "https://a.org/", true);
+        row("regular expression", "https://b.org/ad12.js", "script", "https://a.org/", true);
+    }
+    void requests()
+    {
+        FilterRules filters;
+        filters.read(QStringLiteral("||ads.example^\n@@||ads.example/needed.js\n||worse.example^$important\n"
+                                    "@@||worse.example/needed.js\n/banner/*\n||b.org/pixel.gif$image\n"
+                                    "||t.co.uk/count$third-party\n||b.org/promo.js$domain=news.site\n"
+                                    "||b.org/spot.js$domain=shop.*\n@@||free.site^$document\n/ad[0-9]+\\.js/\n"));
+        QFETCH(QString, url);
+        QFETCH(QByteArray, kind);
+        QFETCH(QString, page);
+        QFETCH(bool, blocked);
+        QCOMPARE(RequestRules(filters.lines()).blocks(QUrl(url), kind, QUrl(page)), blocked);
+    }
+    void hiddenElements()
+    {
+        FilterRules filters;
+        filters.read(QStringLiteral("##.ad\nshop.*##.offer\nnews.site##.promo\nnews.site#@#.ad\n"
+                                    "@@||quiet.site^$generichide\nquiet.site##.own\n"));
+        const RequestRules rules(filters.lines());
+        const QString other = rules.hides(QUrl(QStringLiteral("https://a.org/")));
+        QVERIFY(other.contains(QLatin1String(".ad{")) && !other.contains(QLatin1String(".promo")));
+        const QString news = rules.hides(QUrl(QStringLiteral("https://www.news.site/")));
+        QVERIFY(!news.contains(QLatin1String(".ad{")) && news.contains(QLatin1String(".promo")));
+        QVERIFY(rules.hides(QUrl(QStringLiteral("https://shop.fr/"))).contains(QLatin1String(".offer")));
+        const QString quiet = rules.hides(QUrl(QStringLiteral("https://quiet.site/")));
+        QVERIFY(!quiet.contains(QLatin1String(".ad{")) && quiet.contains(QLatin1String(".own")));
+    }
+
+    void wheelAndFingers()
+    {
+        Scroller scroller;
+        QPointF gone;
+        int moves = 0;
+        connect(&scroller, &Scroller::moved, this, [&](const QPointF& pixels) { gone += pixels, ++moves; });
+        const auto take = [&](const QPoint& finger, const QPoint& angle, Qt::ScrollPhase phase, quint64 when = 0) {
+            QWheelEvent e({}, {}, finger, angle, Qt::NoButton, Qt::NoModifier, phase, false);
+            e.setTimestamp(when);
+            scroller.take(&e);
+        };
+        scroller.smoothWheel();
+        take({}, {0, -120}, Qt::NoScrollPhase);
+        take({}, {0, -120}, Qt::NoScrollPhase);
+        QTRY_COMPARE(gone, QPointF(0, -222));
+        QVERIFY(moves > 5);
+        gone = {};
+        take({0, -10}, {0, -120}, Qt::ScrollUpdate);
+        QCOMPARE(gone, QPointF(0, -40)); // at once
+        // Let go of in full swing, the page glides on, until it's touched again.
+        for (quint64 when = 10; when < 50; when += 10)
+            take({0, -10}, {0, -120}, Qt::ScrollUpdate, when);
+        take({}, {}, Qt::ScrollEnd);
+        const double atEnd = gone.y();
+        QTRY_VERIFY(gone.y() < atEnd - 100);
+        take({}, {}, Qt::ScrollBegin);
+        const double touched = gone.y();
+        QTest::qWait(50);
+        QCOMPARE(gone.y(), touched);
     }
 };
 

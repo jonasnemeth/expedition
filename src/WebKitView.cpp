@@ -9,14 +9,13 @@
 #include "DirectSurface.h"
 #include "Settings.h"
 
-#include <QApplication>
 #include <QBuffer>
+#include <QApplication>
 #include <QClipboard>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QPointer>
-#include <QThreadPool>
 #include <QTimer>
 #include <QTimerEvent>
 #include <cmath>
@@ -282,6 +281,47 @@ static void deliver(WebKitWebView* web, GdkEvent* event, bool keyboard)
     gdk_event_free(event);
 }
 
+// WebKit smooths a wheel's notches out, but follows a touchpad to the pixel. It
+// goes by the device an event came from. GDK may not know of any (DirectSurface),
+// so there are two of our own, which can only say what they are.
+static GdkDevice* deviceFor(GdkInputSource source)
+{
+    static const GType type = [] {
+        GTypeQuery device;
+        g_type_query(GDK_TYPE_DEVICE, &device);
+        return g_type_register_static_simple(GDK_TYPE_DEVICE, "ExpeditionDevice", device.class_size, nullptr,
+            device.instance_size, nullptr, GTypeFlags(0));
+    }();
+    static QHash<int, GdkDevice*> devices;
+    GdkDevice*& device = devices[source];
+    if (!device)
+        device = GDK_DEVICE(g_object_new(type, "display", gdk_display_get_default(), "name", "Expedition", "type",
+            GDK_DEVICE_TYPE_SLAVE, "input-source", source, "input-mode", GDK_MODE_SCREEN, "has-cursor", FALSE,
+            nullptr));
+    return device;
+}
+
+static void passScroll(
+    WebKitWebView* web, GdkInputSource source, const QPointF& notches, const QPointF& at, guint state)
+{
+    GdkEvent* event = gdk_event_new(GDK_SCROLL);
+    event->scroll.time = now();
+    event->scroll.direction = GDK_SCROLL_SMOOTH;
+    event->scroll.x = at.x();
+    event->scroll.y = at.y();
+    event->scroll.state = state;
+    event->scroll.delta_x = notches.x();
+    event->scroll.delta_y = notches.y();
+    gdk_event_set_source_device(event, deviceFor(source));
+    deliver(web, event, false);
+}
+
+// WebKit moves a page by this much for each notch it's told of: more in a tall window.
+static double webKitNotch(int height)
+{
+    return std::pow(qMax(1, height), 2 / 3.0);
+}
+
 WebKitView::WebKitView(WebKitWebView* web, QWidget* parent) : QWidget(parent), m_web(web)
 {
     setFocusPolicy(Qt::StrongFocus);
@@ -291,6 +331,14 @@ WebKitView::WebKitView(WebKitWebView* web, QWidget* parent) : QWidget(parent), m
     m_awayTimer.setSingleShot(true);
     m_awayTimer.setInterval(awayMs);
     connect(&m_awayTimer, &QTimer::timeout, this, &WebKitView::putAway);
+    connect(&m_scroller, &Scroller::turned, this, [this](const QPointF& pixels, const QPointF& at, auto keys) {
+        passScroll(m_web, GDK_SOURCE_MOUSE, -pixels / webKitNotch(height()), at, modifiers(keys, Qt::NoButton));
+    });
+    connect(&m_scroller, &Scroller::moved, this, [this](const QPointF& pixels, const QPointF& at, auto keys) {
+        // WebKit counts in steps of this many pixels for a touchpad.
+        static constexpr double step = 40;
+        passScroll(m_web, GDK_SOURCE_TOUCHPAD, -pixels / step, at, modifiers(keys, Qt::NoButton));
+    });
     m_window = DirectSurface::available() ? gtk_window_new(GTK_WINDOW_TOPLEVEL) : gtk_offscreen_window_new();
     g_object_set_data(G_OBJECT(web), viewKey, static_cast<QWidget*>(this));
     gtk_container_add(GTK_CONTAINER(m_window), GTK_WIDGET(web));
@@ -372,8 +420,10 @@ void WebKitView::moveEvent(QMoveEvent*)
 // The page as it is. With a surface of its own it's drawn once more for this.
 QImage WebKitView::picture()
 {
-    if (!m_direct || !gtk_widget_get_mapped(GTK_WIDGET(m_web)))
-        return m_picture.isNull() ? QImage::fromData(m_kept, "JPG") : m_picture;
+    if (!m_direct)
+        return m_picture;
+    if (!gtk_widget_get_mapped(GTK_WIDGET(m_web)))
+        return m_kept.image();
     const int scale = gtk_widget_get_scale_factor(GTK_WIDGET(m_web));
     QImage out(size() * scale, QImage::Format_RGB32);
     if (out.isNull())
@@ -402,7 +452,7 @@ void WebKitView::showEvent(QShowEvent*)
 
 void WebKitView::hideEvent(QHideEvent*)
 {
-    m_glideTimer.stop();
+    m_scroller.stop();
     // Pages in tabs behind notice that they're hidden, and rest.
     if (m_direct)
     {
@@ -417,33 +467,11 @@ void WebKitView::hideEvent(QHideEvent*)
     emit hidden();
 }
 
-// Once hidden there's nothing to take a picture of; the small one is for the overview
-// of all tabs, and packed, as there may be many. That takes a while, so it's done
-// beside.
+// Once hidden there's nothing to take a picture of.
 void WebKitView::putAway()
 {
-    static constexpr int keptWidth = 1200;
-    static constexpr int quality = 88;
-    const QImage now = picture();
+    m_kept.keep(picture());
     m_direct->hide();
-    if (now.isNull())
-        return;
-    m_picture = now; // until it's packed
-    QThreadPool::globalInstance()->start([now, view = QPointer<WebKitView>(this)] {
-        QByteArray kept;
-        QBuffer packed(&kept);
-        packed.open(QIODevice::WriteOnly);
-        (now.width() > keptWidth ? now.scaledToWidth(keptWidth, Qt::SmoothTransformation) : now)
-            .save(&packed, "JPG", quality);
-        QMetaObject::invokeMethod(qApp, [now, kept, view] {
-            if (!view)
-                return;
-            view->m_kept = kept;
-            // Unless there's a newer one by now.
-            if (view->m_picture.cacheKey() == now.cacheKey())
-                view->m_picture = {};
-        });
-    });
 }
 
 bool WebKitView::event(QEvent* e)
@@ -568,7 +596,7 @@ void WebKitView::passButton(QMouseEvent* e, bool pressed, int clicks)
 
 void WebKitView::mousePressEvent(QMouseEvent* e)
 {
-    m_glideTimer.stop();
+    m_scroller.stop();
     // The third click of three comes as an ordinary one shortly after the second.
     m_clicks = m_clicks == 2 ? 3 : 1;
     if (m_clicks == 3)
@@ -704,248 +732,29 @@ extern "C" __attribute__((visibility("default"))) void gdk_window_set_cursor(Gdk
             view->setCursor(cursorOf(cursor));
 }
 
-// WebKit smooths a wheel's notches out, but follows a touchpad to the pixel. It
-// goes by the device an event came from. GDK may not know of any (DirectSurface),
-// so there are two of our own, which can only say what they are.
-static GdkDevice* deviceFor(GdkInputSource source)
-{
-    static const GType type = [] {
-        GTypeQuery device;
-        g_type_query(GDK_TYPE_DEVICE, &device);
-        return g_type_register_static_simple(GDK_TYPE_DEVICE, "ExpeditionDevice", device.class_size, nullptr,
-            device.instance_size, nullptr, GTypeFlags(0));
-    }();
-    static QHash<int, GdkDevice*> devices;
-    GdkDevice*& device = devices[source];
-    if (!device)
-        device = GDK_DEVICE(g_object_new(type, "display", gdk_display_get_default(), "name", "Expedition", "type",
-            GDK_DEVICE_TYPE_SLAVE, "input-source", source, "input-mode", GDK_MODE_SCREEN, "has-cursor", FALSE,
-            nullptr));
-    return device;
-}
-
-static void passScroll(
-    WebKitWebView* web, GdkInputSource source, const QPointF& notches, const QPointF& at, guint state)
-{
-    GdkEvent* event = gdk_event_new(GDK_SCROLL);
-    event->scroll.time = now();
-    event->scroll.direction = GDK_SCROLL_SMOOTH;
-    event->scroll.x = at.x();
-    event->scroll.y = at.y();
-    event->scroll.state = state;
-    event->scroll.delta_x = notches.x();
-    event->scroll.delta_y = notches.y();
-    gdk_event_set_source_device(event, deviceFor(source));
-    deliver(web, event, false);
-}
-
-// Distances as in Firefox: four pixels for each one the fingers move, and three
-// lines, doubled, for each notch of a wheel. The user can have more or less of it.
-static constexpr double touchpadGain = 4;
-static constexpr double notchPixels = 111;
-static constexpr int paceWindowMs = 50;
-
-static double gainAsAsked()
-{
-    return qBound(25, Settings::number("ScrollSpeed"), 400) / 100.0;
-}
-
-QPointF WebKitView::speedOf(QPointF Step::* way) const
-{
-    // The first step only says when it all began; its way was gone before that.
-    QPointF sum;
-    for (qsizetype i = 1; i < m_steps.size(); ++i)
-        sum += m_steps[i].*way;
-    return m_steps.size() < 2 ? QPointF() : sum / double(qMax<qint64>(1, m_steps.last().when - m_steps.first().when));
-}
-
-// For finding out why scrolling isn't smooth: one line for each event and picture.
-static bool logsScrolling()
-{
-    static const bool on = qEnvironmentVariableIsSet("EXPEDITION_SCROLL_LOG");
-    return on;
-}
-
-static double sinceStart()
-{
-    static const qint64 start = g_get_monotonic_time();
-    return double(g_get_monotonic_time() - start) / 1000;
-}
-
 void WebKitView::logPictures()
 {
-    if (!logsScrolling())
+    if (!Scroller::logs())
         return;
     static double began = 0;
     GdkFrameClock* clock = gtk_widget_get_frame_clock(m_window);
     g_signal_connect(
-        clock, "before-paint", G_CALLBACK(+[](GdkFrameClock*, gpointer) { began = sinceStart(); }), nullptr);
+        clock, "before-paint", G_CALLBACK(+[](GdkFrameClock*, gpointer) { began = Scroller::sinceStart(); }), nullptr);
     g_signal_connect(clock, "after-paint", G_CALLBACK(+[](GdkFrameClock*, gpointer) {
-        fprintf(stderr, "F %.1f paint %.1f\n", began, sinceStart() - began);
+        fprintf(stderr, "F %.1f paint %.1f\n", began, Scroller::sinceStart() - began);
     }),
         nullptr);
     fprintf(stderr, "scale %d, %s\n", gtk_widget_get_scale_factor(m_window), m_direct ? "own surface" : "copied");
 }
 
-// WebKit moves a page by this much for each notch it's told of: more in a tall window.
-static double webKitNotch(int height)
-{
-    return std::pow(qMax(1, height), 2 / 3.0);
-}
-
 void WebKitView::wheelEvent(QWheelEvent* e)
 {
     e->accept();
-    if (logsScrolling())
-        fprintf(stderr, "E %.1f at %llu phase %d finger %d %d angle %d\n", sinceStart(),
-            (unsigned long long)e->timestamp(), int(e->phase()), e->pixelDelta().x(), e->pixelDelta().y(),
-            e->angleDelta().y());
-    if (e->modifiers() & Qt::ControlModifier)
-    {
-        if (e->angleDelta().y() != 0)
-            webkit_web_view_set_zoom_level(
-                m_web, qBound(0.5, webkit_web_view_get_zoom_level(m_web) * std::pow(1.001, e->angleDelta().y()), 3.0));
-        return;
-    }
-    if (e->pixelDelta().isNull() && e->angleDelta().isNull())
-    {
-        if (e->phase() == Qt::ScrollEnd)
-            glide();
-        else
-            stopGliding(); // fingers put down stop the page
-        return;
-    }
-    if (e->phase() == Qt::NoScrollPhase || e->pixelDelta().isNull())
-    {
-        // A wheel: WebKit takes its notches and smooths them out by itself.
-        static constexpr double anglePerNotch = 120;
-        const QPointF turned = QPointF(e->angleDelta()) / anglePerNotch;
-        m_glideTimer.stop();
-        passScroll(m_web, GDK_SOURCE_MOUSE, -turned * (notchPixels / webKitNotch(height()) * gainAsAsked()),
-            e->position(), modifiers(e->modifiers(), e->buttons()));
-        return;
-    }
-    const qint64 when = e->timestamp() > 0 ? qint64(e->timestamp()) : g_get_monotonic_time() / 1000;
-    if (e->phase() == Qt::ScrollBegin || m_glideTimer.isActive())
-    {
-        stopGliding();
-        m_steps.clear();
-        m_rest = QPointF();
-    }
-    const QPointF finger(e->pixelDelta());
-    m_steps << Step{when, finger, {}};
-    while (m_steps.size() > 2 && when - m_steps.first().when > paceWindowMs)
-        m_steps.removeFirst();
-    const QPointF page = finger * touchpadGain * gainAsAsked();
-    m_steps.last().page = page;
-    m_rest += page;
-    const QPointF whole(std::trunc(m_rest.x()), std::trunc(m_rest.y()));
-    m_rest -= whole;
-    if (!whole.isNull())
-        scrollBy(whole, e->position(), e->modifiers());
-    m_glideAt = e->position();
-    m_glideFrom = g_get_monotonic_time() / 1000;
-    if (e->phase() == Qt::ScrollEnd)
-        glide();
-}
-
-void WebKitView::scrollBy(const QPointF& pixels, const QPointF& at, Qt::KeyboardModifiers keys)
-{
-    // WebKit counts in steps of this many pixels for a touchpad. For a wheel, it
-    // depends on the window's size.
-    static constexpr double step = 40;
-    passScroll(m_web, GDK_SOURCE_TOUCHPAD, -pixels / step, at, modifiers(keys, Qt::NoButton));
-}
-
-// Wayland says when the fingers leave the touchpad and nothing more. On a Mac the
-// page glides on from there, by this much less for each millisecond, as in Firefox.
-static constexpr double slowing = 0.998;
-static constexpr double slowest = 0.02;
-static constexpr double fastest = 20;
-static constexpr double leastToCarry = 0.3;
-static constexpr int pauseMs = 50;
-static constexpr int glideStepMs = 8;
-
-void WebKitView::stopGliding()
-{
-    // What's left of the speed, for a swipe that follows right away.
-    m_carried = m_glideTimer.isActive() ? m_speed : QPointF();
-    m_carriedAt = g_get_monotonic_time() / 1000;
-    m_glideTimer.stop();
-}
-
-void WebKitView::glide()
-{
-    const qint64 now = g_get_monotonic_time() / 1000;
-    const qint64 idle = now - m_glideFrom; // since the fingers last moved
-    if (m_steps.size() < 3 || idle > pauseMs)
-    {
-        m_steps.clear();
-        return; // a touch only, or the fingers had stopped before they left
-    }
-    // On from the speed the page had last, never faster: fingers slow down before
-    // they leave, and speeding up again then looks like a jolt. So it's the lesser
-    // of the speed over the last steps and that of the very last ones, with the
-    // time since then counted in.
-    const auto lately = [this, idle](qsizetype steps) {
-        const qsizetype first = qMax<qsizetype>(0, m_steps.size() - 1 - steps);
-        QPointF way;
-        for (qsizetype i = first + 1; i < m_steps.size(); ++i)
-            way += m_steps[i].page;
-        return way / double(qMax<qint64>(1, m_steps.last().when - m_steps[first].when + idle));
-    };
-    const auto length = [](const QPointF& p) { return std::hypot(p.x(), p.y()); };
-    m_speed = lately(m_steps.size());
-    if (const QPointF last = lately(2); length(last) < length(m_speed))
-        m_speed = last;
-    // Fingers that rested for a moment have as good as stopped the page.
-    static constexpr double restMs = 16;
-    m_speed *= qBound(0.0, 1 - (double(idle) - restMs) / (pauseMs - restMs), 1.0);
-    // Swipe after swipe adds up, as on a Mac.
-    static constexpr int followsMs = 400;
-    static constexpr double carriedShare = 1;
-    if (length(m_speed) > leastToCarry && now - m_carriedAt < followsMs && QPointF::dotProduct(m_carried, m_speed) > 0)
-        m_speed += m_carried * carriedShare;
-    m_carried = QPointF();
-    if (logsScrolling())
-        fprintf(stderr, "G %.1f speed %.2f, finger %.2f, idle %lld\n", sinceStart(), length(m_speed),
-            length(speedOf(&Step::finger)), (long long)idle);
-    m_steps.clear();
-    m_speed = QPointF(qBound(-fastest, m_speed.x(), fastest), qBound(-fastest, m_speed.y(), fastest));
-    // Going down a page is never quite straight; the lesser direction is let go.
-    if (std::abs(m_speed.x()) < std::abs(m_speed.y()) / 2)
-        m_speed.setX(0);
-    else if (std::abs(m_speed.y()) < std::abs(m_speed.x()) / 2)
-        m_speed.setY(0);
-    m_rest = QPointF();
-    m_glided = now;
-    m_glideTimer.start(glideStepMs, Qt::PreciseTimer, this);
-}
-
-void WebKitView::timerEvent(QTimerEvent* e)
-{
-    if (e->timerId() != m_glideTimer.timerId())
-    {
-        QWidget::timerEvent(e);
-        return;
-    }
-    const qint64 now = g_get_monotonic_time() / 1000;
-    const double ms = double(now - m_glided);
-    m_glided = now;
-    // The way gone while the speed falls: its sum over these milliseconds.
-    const double kept = std::pow(slowing, ms);
-    m_rest += m_speed * (1 - kept) / -std::log(slowing);
-    m_speed *= kept;
-    const QPointF whole(std::trunc(m_rest.x()), std::trunc(m_rest.y()));
-    if (!whole.isNull())
-    {
-        if (logsScrolling())
-            fprintf(stderr, "S %.1f %d\n", sinceStart(), int(whole.y()));
-        m_rest -= whole;
-        scrollBy(whole, m_glideAt, Qt::NoModifier);
-    }
-    if (std::hypot(m_speed.x(), m_speed.y()) < slowest)
-        m_glideTimer.stop();
+    if (!(e->modifiers() & Qt::ControlModifier))
+        m_scroller.take(e);
+    else if (e->angleDelta().y() != 0)
+        webkit_web_view_set_zoom_level(
+            m_web, qBound(0.5, webkit_web_view_get_zoom_level(m_web) * std::pow(1.001, e->angleDelta().y()), 3.0));
 }
 
 void WebKitView::passKey(QKeyEvent* e, bool pressed)

@@ -7,6 +7,7 @@
 #include "AquaTheme.h"
 #include "AquaWidgets.h"
 #include "Blocker.h"
+#include "BrowserWindow.h"
 #include "Icons.h"
 #include "Pictures.h"
 #include "Layout.h"
@@ -687,6 +688,34 @@ QWidget* Preferences::extensionsPane()
     return pane;
 }
 
+void Preferences::addEngine(QFormLayout* f)
+{
+    const QList<WebEngine::Choice> all = WebEngine::choices();
+    if (all.size() > 1)
+    {
+        auto* popup = new PopUp;
+        for (const WebEngine::Choice& c : all)
+            popup->addItem(c.label, c.id);
+        popup->setCurrentIndex(popup->findData(WebEngine::chosen()));
+        connect(popup, &PopUp::activated, this, [this, popup, now = WebEngine::chosen()] {
+            const QString wanted = popup->currentData().toString();
+            Settings::instance().set("Engine", wanted);
+            if (wanted == now)
+                return;
+            const int answer = Aqua::alert(this, tr("Restart to use %1?").arg(popup->currentText()),
+                tr("Your tabs come back, private windows don’t. Each engine keeps its own cookies, so "
+                   "you’ll have to log in to websites again."),
+                {tr("Restart"), tr("Later")}, 1);
+            if (answer == 0)
+                BrowserWindow::restart();
+        });
+        f->addRow(tr("Engine:"), popup);
+        f->addRow(QString(), note(m_engine->name()));
+        return;
+    }
+    f->addRow(tr("Engine:"), note(m_engine->name()));
+}
+
 QWidget* Preferences::advancedPane()
 {
     auto* pane = new QWidget;
@@ -717,6 +746,6 @@ QWidget* Preferences::advancedPane()
         h->addWidget(w);
     f->addRow(tr("Scrolling speed:"), row);
     f->addRow(QString(), check("ShowDevelop", tr("Show Develop menu in menu bar")));
-    f->addRow(tr("Engine:"), note(m_engine->name()));
+    addEngine(f);
     return pane;
 }

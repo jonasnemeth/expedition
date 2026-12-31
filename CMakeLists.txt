@@ -15,9 +15,9 @@ include(GNUInstallDirs)
 add_subdirectory(aqua)
 
 # Pages come from an engine behind src/WebEngine.h: WebKit, by way of WebKitGTK
-# (every distribution has it, WPE few), and Qt WebEngine as a second choice. It
-# takes one of them to build the browser.
-option(EXPEDITION_CHROMIUM "Build Expedition with Qt WebEngine too" OFF)
+# (every distribution has it, WPE few), and Chromium by way of Qt WebEngine, as a
+# module the user can choose. It takes one of them to build the browser.
+option(EXPEDITION_CHROMIUM "Build the module for Chromium if Qt WebEngine is there" ON)
 if(PkgConfig_FOUND)
     pkg_check_modules(WEBKIT QUIET IMPORTED_TARGET webkit2gtk-4.1>=2.42)
     pkg_check_modules(EXPEDITION_WAYLAND QUIET IMPORTED_TARGET wayland-client)
@@ -47,6 +47,7 @@ add_executable(darwinism-expedition
     src/FirstBookmarks.cpp
     src/FolderMenu.cpp
     src/Icons.cpp
+    src/KeptPicture.cpp
     src/Layout.cpp
     src/Library.cpp
     src/Notice.cpp
@@ -55,6 +56,7 @@ add_executable(darwinism-expedition
     src/Preferences.cpp
     src/Prompt.cpp
     src/Reader.cpp
+    src/Scroller.cpp
     src/Settings.cpp
     src/Sidebar.cpp
     src/Slide.cpp
@@ -79,10 +81,19 @@ if(EXPEDITION_WEBKIT)
     target_compile_definitions(darwinism-expedition PRIVATE HAVE_WEBKIT)
     target_link_libraries(darwinism-expedition PRIVATE PkgConfig::WEBKIT Qt6::GuiPrivate PkgConfig::EXPEDITION_WAYLAND ${CMAKE_DL_LIBS})
 endif()
+set(EXPEDITION_MODULES ${CMAKE_INSTALL_LIBDIR}/expedition)
+target_compile_definitions(darwinism-expedition PRIVATE EXPEDITION_MODULES="../${EXPEDITION_MODULES}")
 if(TARGET Qt6::WebEngineWidgets)
-    target_sources(darwinism-expedition PRIVATE src/QtWebBackend.cpp)
-    target_compile_definitions(darwinism-expedition PRIVATE HAVE_QT_WEBENGINE)
-    target_link_libraries(darwinism-expedition PRIVATE Qt6::WebEngineWidgets)
+    # The module uses the browser's own classes, so the program has to offer them.
+    set_target_properties(darwinism-expedition PROPERTIES ENABLE_EXPORTS ON)
+    add_library(expedition-chromium MODULE src/QtWebBackend.cpp src/RequestRules.cpp)
+    set_target_properties(expedition-chromium PROPERTIES PREFIX "")
+    target_compile_definitions(expedition-chromium PRIVATE QT_NO_CAST_FROM_ASCII)
+    target_compile_options(expedition-chromium PRIVATE -Wall -Wextra -fstack-protector-strong)
+    target_include_directories(expedition-chromium PRIVATE aqua/src)
+    target_link_libraries(expedition-chromium PRIVATE darwinism-expedition Qt6::WebEngineWidgets Qt6::PrintSupport)
+    install(TARGETS expedition-chromium LIBRARY DESTINATION ${EXPEDITION_MODULES})
+    message(STATUS "Chromium can be chosen as the engine")
 endif()
 install(TARGETS darwinism-expedition RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/darwinism-expedition.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
@@ -92,7 +103,7 @@ if(BUILD_EXPEDITION_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
     add_executable(expedition-tests tests/test-expedition.cpp src/Address.cpp src/Danger.cpp
-        src/FilterRules.cpp src/Library.cpp src/Settings.cpp)
+        src/FilterRules.cpp src/Library.cpp src/RequestRules.cpp src/Scroller.cpp src/Settings.cpp)
     target_include_directories(expedition-tests PRIVATE src)
     target_link_libraries(expedition-tests PRIVATE Qt6::Gui Qt6::Network Qt6::Test)
     add_test(NAME expedition-tests COMMAND expedition-tests)

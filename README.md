@@ -4,7 +4,7 @@ A web browser for Linux that looks and works like the ones on classic Macs. Page
 
 ![All tabs at once, in the Mavericks design](docs/tabs.png)
 
-It started as one of the classic apps for [Darwinism](https://github.com/2Epik4u/darwinism) and [Mavernix](https://github.com/Mavernix/mavernix), and wears the design set there: Mountain Lion, Mavericks or Mojave, each with its own toolbar and start page. It runs on other desktops too.
+It started as one of the classic apps for [Darwinism](https://github.com/2Epik4u/darwinism) and [Mavernix](https://github.com/Mavernix/mavernix), and wears the design set there: Mountain Lion, Mavericks or Mojave, each with its own toolbar and start page. It follows the setup you pick in Mavernix, your own ones too, with their window buttons and what the green button and a double click on the title bar do. It runs on other desktops too.
 
 This is an early version. Expect rough edges.
 

@@ -54,6 +54,16 @@ static QString darwinismWindowSetting(const QString &key, const QString &fallbac
     return fallback;
 }
 
+// With Alt held, the button does the other thing.
+static bool greenButtonZooms(bool other)
+{
+    const QString picked = Theme::desktopValue(QStringLiteral("window"), QStringLiteral("maximize_button"));
+    if (!picked.isEmpty())
+        return (picked != QLatin1String("full_screen")) != other;
+    return !Theme::mojave() || other ||
+        darwinismWindowSetting(QStringLiteral("green_button"), QStringLiteral("fullscreen")) == QLatin1String("zoom");
+}
+
 bool setSurfaceMargins(QWidget *w, const QMargins &m)
 {
 #ifdef HAVE_WAYLAND_APPMENU
@@ -405,8 +415,7 @@ void TitleBar::mouseReleaseEvent(QMouseEvent *e)
         emit minimiseClicked();
         break;
     case 2:
-        if (!Theme::mojave() || (e->modifiers() & Qt::AltModifier) ||
-            darwinismWindowSetting(QStringLiteral("green_button"), QStringLiteral("fullscreen")) == QLatin1String("zoom"))
+        if (greenButtonZooms(e->modifiers() & Qt::AltModifier))
             emit zoomClicked();
         else
             emit fullscreenClicked();
@@ -426,7 +435,10 @@ void TitleBar::mouseReleaseEvent(QMouseEvent *e)
 void TitleBar::mouseDoubleClickEvent(QMouseEvent *e)
 {
     if (e->button() == Qt::LeftButton && lightAt(e->pos()) < 0 && e->pos().y() < height()) {
-        const QString act = darwinismWindowSetting(QStringLiteral("title_double_click"), QStringLiteral("maximize"));
+        const QString picked = Theme::desktopValue(QStringLiteral("window"), QStringLiteral("title_double_click"));
+        const QString act = !picked.isEmpty()
+            ? picked
+            : darwinismWindowSetting(QStringLiteral("title_double_click"), QStringLiteral("maximize"));
         if (act == QLatin1String("maximize") && m_enabled[2])
             emit zoomClicked();
         else if (act == QLatin1String("minimize") && m_enabled[1])

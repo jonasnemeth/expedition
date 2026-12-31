@@ -2,23 +2,27 @@
 #include "AquaStyle.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QTimer>
 #include <QFontDatabase>
+#include <QHash>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPalette>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleHints>
 #include <QWidget>
 #include <QWindow>
+#include <utility>
 
 namespace Aqua {
 // Darwinism and Mavernix keep the same files, each in a folder of its name.
@@ -42,6 +46,46 @@ static QString aquaShellSettingsPath()
         }
     }
     return cfgPath;
+}
+
+// Asked for in every paint, so it's only read again once the file is another one.
+static const QJsonObject &jsonFile(const QString &path)
+{
+    struct Read
+    {
+        QDateTime when;
+        qint64 size = -1;
+        QJsonObject held;
+    };
+    static QHash<QString, Read> known;
+    Read &read = known[path];
+    const QFileInfo info(path);
+    const qint64 size = info.exists() ? info.size() : -1;
+    if (size != read.size || info.lastModified() != read.when) {
+        QFile f(path);
+        read = {info.lastModified(), size, {}};
+        if (size >= 0 && f.open(QIODevice::ReadOnly))
+            read.held = QJsonDocument::fromJson(f.readAll()).object();
+    }
+    return read.held;
+}
+
+static QJsonObject shellSettingsObject()
+{
+    const QString cfgPath = aquaShellSettingsPath();
+    return cfgPath.isEmpty() ? QJsonObject() : jsonFile(cfgPath);
+}
+
+static bool onMavernix()
+{
+    return QFileInfo(aquaShellSettingsPath()).dir().dirName() == desktopNames().last();
+}
+
+// The theme Mavernix' setup has. The setup itself can have any name.
+static QString setupTheme()
+{
+    return onMavernix() ? shellSettingsObject().value(QStringLiteral("config")).toObject().value(QStringLiteral("theme")).toString()
+                        : QString();
 }
 
 static QColor g(int v, int a = 255) { return QColor(v, v, v, a); }
@@ -686,23 +730,59 @@ QString Theme::desktopFile()
     return QStringLiteral("%1/%2/desktop").arg(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation), name);
 }
 
+static int designOfTheme(const QString &name)
+{
+    if (name.startsWith(QLatin1String("mojave")))
+        return int(Design::Mojave);
+    if (name.startsWith(QLatin1String("sea-lion")))
+        return int(Design::Mavericks);
+    return name.startsWith(QLatin1String("snow-leopard")) ? int(Design::SnowLeopard) : -1;
+}
+
+// The theme that one of the user's own is built on, or nothing.
+static QString themeBelow(const QString &name)
+{
+    QFile f(QStandardPaths::locate(QStandardPaths::GenericDataLocation, QStringLiteral("mavernix/themes/%1/theme.toml").arg(name)));
+    if (!f.open(QIODevice::ReadOnly))
+        return QString();
+    static const QRegularExpression key(QStringLiteral("^based_on\\s*=\\s*[\"']([^\"']+)[\"']"));
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QLatin1Char('[')))
+            break; // it's above the tables
+        if (const auto found = key.match(line); found.hasMatch())
+            return found.captured(1);
+    }
+    return QString();
+}
+
 int Theme::desktopDesign()
 {
+    static constexpr int deepest = 8; // themes built on each other in a circle
+    QString theme = setupTheme();
+    for (int i = 0; i < deepest && !theme.isEmpty(); ++i) {
+        if (const int design = designOfTheme(theme); design >= 0)
+            return design;
+        theme = themeBelow(theme);
+    }
     QFile f(desktopFile());
     if (!f.open(QIODevice::ReadOnly))
         return -1;
     QString d = QString::fromUtf8(f.readLine()).trimmed().toLower();
     if (d.startsWith(QLatin1String("classic-")))
         d = d.mid(8);
-    if (d.startsWith(QLatin1String("mojave")))
-        return int(Design::Mojave);
-    if (d.startsWith(QLatin1String("sea-lion")))
-        return int(Design::Mavericks);
-    return -1;
+    return designOfTheme(d);
 }
 
 static int desktopIsDark()
 {
+    // A theme says so itself, one of the user's own too.
+    if (onMavernix()) {
+        const QJsonObject controls =
+            shellSettingsObject().value(QStringLiteral("theme")).toObject().value(QStringLiteral("controls")).toObject();
+        if (!controls.isEmpty())
+            return controls.value(QStringLiteral("dark")).toBool() ? 1 : 0;
+    }
     QFile f(Theme::desktopFile());
     if (!f.open(QIODevice::ReadOnly))
         return -1;
@@ -834,18 +914,24 @@ void Theme::watchDesign()
     watcher->addPath(deskDir);
     if (QFileInfo::exists(desk))
         watcher->addPath(desk);
-    auto recheck = [watcher, file, desk, settle] {
-        for (const QString &f : {file, desk})
+    // Written anew when Mavernix goes to another setup, or this one gets a part of
+    // another theme.
+    const QString shell = aquaShellSettingsPath();
+    if (QFileInfo::exists(shell))
+        watcher->addPaths({QFileInfo(shell).absolutePath(), shell});
+    auto recheck = [watcher, file, desk, shell, settle] {
+        for (const QString &f : {file, desk, shell})
             if (QFileInfo::exists(f) && !watcher->files().contains(f))
                 watcher->addPath(f);
         settle->start();
     };
     connect(watcher, &QFileSystemWatcher::directoryChanged, this, recheck);
     connect(watcher, &QFileSystemWatcher::fileChanged, this, recheck);
-    connect(settle, &QTimer::timeout, this, [this] {
+    connect(settle, &QTimer::timeout, this, [this, folder = themeDirectory()]() mutable {
+        const QString was = std::exchange(folder, themeDirectory());
         const Design m = appsDesign();
         const bool wantDark = (m_mode == Mode::Dark) || (m_mode == Mode::Auto && systemPrefersDark());
-        if (m == m_design && wantDark == m_colors.dark)
+        if (m == m_design && wantDark == m_colors.dark && was == folder)
             return;
         const bool designChangedNow = (m != m_design);
         m_design = m;
@@ -1080,17 +1166,6 @@ bool Theme::startSystemMove(QWidget *w)
     return true;
 }
 
-static QJsonObject shellSettingsObject()
-{
-    const QString cfgPath = aquaShellSettingsPath();
-    if (cfgPath.isEmpty())
-        return {};
-    QFile f(cfgPath);
-    if (!f.open(QIODevice::ReadOnly))
-        return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
-}
-
 QString Theme::themeDirectory()
 {
     const QJsonObject root = shellSettingsObject();
@@ -1098,6 +1173,11 @@ QString Theme::themeDirectory()
     if (!dir.isEmpty())
         return dir;
     return QString();
+}
+
+bool Theme::desktopDark()
+{
+    return desktopIsDark() == 1;
 }
 
 bool Theme::plain()
@@ -1128,6 +1208,33 @@ QString Theme::picturePath(const QString &relative)
     const QString dir = themeDirectory();
     const QString p = dir + QStringLiteral("/images/") + relative;
     return !dir.isEmpty() && QFile::exists(p) ? p : QString();
+}
+
+QString Theme::desktopValue(const QString &table, const QString &key)
+{
+    if (!onMavernix())
+        return QString();
+    const QJsonObject root = shellSettingsObject();
+    // What the user picked since the desktop started is only in their own file.
+    for (const QJsonObject &from : {jsonFile(root.value(QStringLiteral("user_choices_file")).toString()),
+                                    root.value(QStringLiteral("config")).toObject()}) {
+        const QJsonValue v = from.value(table).toObject().value(key);
+        if (v.isString())
+            return v.toString();
+    }
+    return QString();
+}
+
+QString Theme::buttonPicture(const QString &button, const QString &state)
+{
+    const QString file = shellSettingsObject()
+                             .value(QStringLiteral("theme")).toObject()
+                             .value(QStringLiteral("window")).toObject()
+                             .value(QStringLiteral("buttons")).toObject()
+                             .value(button).toObject()
+                             .value(state).toObject()
+                             .value(QStringLiteral("image")).toString();
+    return file.isEmpty() ? QString() : themeDirectory() + QLatin1Char('/') + file;
 }
 
 QString Theme::appDisplayName(const QString &appId, const QString &plainFallback)

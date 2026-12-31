@@ -71,7 +71,7 @@ QMenu *addAppMenu(QMenuBar *bar, QWidget *window, const AppInfo &info)
             {int(Design::SnowLeopard), "Snow Leopard (10.6)"},
             {int(Design::Mavericks), "Mavericks (10.9)"},
             {int(Design::Mojave), "Mojave (10.14)"},
-            {-1, "Same as Darwinism Settings"},
+            {-1, "Same as the Desktop"},
         };
         for (const auto &it : items) {
             if (it.d < 0)

@@ -78,6 +78,11 @@ public:
     static QString assetPath(const QString &relative);
     // A picture of the theme's own, by its path in the theme's images folder.
     static QString picturePath(const QString &relative);
+    static bool desktopDark();
+    // A setting of Mavernix' setup, such as "window", "maximize_button"; nothing elsewhere.
+    static QString desktopValue(const QString &table, const QString &key);
+    // The setup's picture of a window button, which can be another theme's.
+    static QString buttonPicture(const QString &button, const QString &state);
     static QString appDisplayName(const QString &appId, const QString &plainFallback);
     static Design design() { return instance().m_design; }
     static bool designFileSaysMavericks(const QString &key, bool fallback);

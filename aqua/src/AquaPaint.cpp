@@ -259,15 +259,20 @@ static QIcon captionIcon(const QString &name)
     QString p1 = Theme::assetPath(base + QStringLiteral(".png"));
     QString p2 = Theme::assetPath(base + QStringLiteral("@2x.png"));
     if (p1.isEmpty() && p2.isEmpty()) {
-        // Mavernix's themes have no app-assets, but the same pictures. A dark
-        // theme's are the dark ones; a light theme has none to give.
+        // Mavernix's themes have no app-assets, but the same pictures, and only
+        // those for their own light or dark.
         const QString dark = QStringLiteral("dark/");
-        if (name.startsWith(dark) == curDir.endsWith(QLatin1String("-dark"))) {
+        if (name.startsWith(dark) == Theme::desktopDark()) {
             QString picture = name.startsWith(dark) ? name.mid(dark.size()) : name;
             if (picture == QLatin1String("fullscreen"))
                 picture = QStringLiteral("fullscreen-normal");
-            p1 = Theme::picturePath(picture + QStringLiteral(".png"));
-            p2 = Theme::picturePath(picture + QStringLiteral("@2x.png"));
+            p1 = Theme::buttonPicture(picture.section(QLatin1Char('-'), 0, 0), picture.section(QLatin1Char('-'), 1));
+            if (p1.endsWith(QLatin1String(".png"))) {
+                p2 = p1.chopped(4) + QStringLiteral("@2x.png");
+            } else {
+                p1 = Theme::picturePath(picture + QStringLiteral(".png"));
+                p2 = Theme::picturePath(picture + QStringLiteral("@2x.png"));
+            }
         }
     }
     QImage one = p1.isEmpty() ? QImage() : QImage(p1);
@@ -351,7 +356,8 @@ static void drawVectorTrafficLight(QPainter &p, const QRectF &r, int which, bool
 
 void trafficLight(QPainter &p, const QRectF &r, int which, bool active, bool hover, bool pressed, bool dirty, bool disabled)
 {
-    if (Theme::mojave() || Theme::plain()) {
+    const bool borrowed = !Theme::desktopValue(QStringLiteral("parts"), QStringLiteral("window_buttons")).isEmpty();
+    if ((Theme::mojave() && !borrowed) || Theme::plain()) {
         drawVectorTrafficLight(p, r, which, active, hover, pressed, dirty, disabled);
         return;
     }
@@ -366,11 +372,14 @@ void trafficLight(QPainter &p, const QRectF &r, int which, bool active, bool hov
         return;
     }
     const qreal scale = r.width() / 12.0;
-    const QRectF box(r.left() - 2 * scale, r.top() - 2 * scale, 16 * scale, 16 * scale);
+    // Themes' pictures have more or less room around the button.
+    const QSize picture = icon.actualSize(QSize(32, 32));
+    QRectF box(QPointF(), QSizeF(picture) * scale);
+    box.moveCenter(r.center());
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.drawPixmap(box, icon.pixmap(QSize(16, 16) * scale, p.device() ? p.device()->devicePixelRatioF() : 1.0),
+    p.drawPixmap(box, icon.pixmap(picture * scale, p.device() ? p.device()->devicePixelRatioF() : 1.0),
                  QRectF());
     if (dirty && which == 0 && !hover && !disabled) {
         p.setPen(Qt::NoPen);
